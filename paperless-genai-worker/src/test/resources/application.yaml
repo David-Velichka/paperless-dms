@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: paperless-genai-worker-test
+
+  # No broker in unit tests: do not start the listener container
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
+
+paperless:
+  rabbitmq:
+    exchange: paperless.document.exchange
+    ocr-result-routing-key: document.ocr.result
+    genai-queue: paperless.genai.queue
+    genai-result-queue: paperless.genai.result.queue
+    genai-result-routing-key: document.genai.result
+    dead-letter-exchange: paperless.dlx
+    genai-dead-letter-queue: paperless.genai.dlq
+    genai-dead-letter-routing-key: document.genai.dead
+    genai-result-dead-letter-queue: paperless.genai.result.dlq
+    genai-result-dead-letter-routing-key: document.genai.result.dead

@@ -39,8 +39,9 @@ cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 | Variable | Used for |
 |---|---|
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL container and the database login of `paperless-rest` |
-| `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` | RabbitMQ container, `paperless-rest` and `paperless-ocr-worker` |
+| `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` | RabbitMQ container, `paperless-rest`, `paperless-ocr-worker` and `paperless-genai-worker` |
 | `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY` | RustFS object storage and its console login (access key at least 3, secret key at least 8 characters, empty values are refused) |
+| `GEMINI_API_KEY` | Google Gemini API key for `paperless-genai-worker`, created in [Google AI Studio](https://aistudio.google.com/app/apikey), never committed |
 
 `.env` is listed in `.gitignore` and must never be committed. If you change the PostgreSQL values after the first start, the existing database volume keeps the old login (use `docker compose down -v` to recreate it).
 
@@ -59,7 +60,8 @@ This starts:
 5. `paperless-kibana`: Kibana on port `5601` (waits until Elasticsearch is healthy).
 6. `paperless-rest`: Backend REST API on port `8081` (waits until PostgreSQL, RabbitMQ, RustFS and Elasticsearch are healthy).
 7. `paperless-ocr-worker`: OCR worker consuming `paperless.ocr.queue`: loads the PDF from RustFS, runs Ghostscript and Tesseract, indexes the text in Elasticsearch and reports the result back on `paperless.ocr.result.queue` (waits until RabbitMQ, RustFS and Elasticsearch are healthy).
-8. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
+8. `paperless-genai-worker`: GenAI worker with its own queue `paperless.genai.queue` that receives every OCR result event (waits until RabbitMQ is healthy).
+9. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
 
 ### Step 2: Access the Application
 | Service | Port | URL | Login |
@@ -77,7 +79,7 @@ This starts:
 | Kibana (needs about a minute after the start) | 5601 | [http://localhost:5601](http://localhost:5601) | none |
 | PostgreSQL (database `paperless`) | 5432 | `localhost:5432` | `POSTGRES_USER` / `POSTGRES_PASSWORD` from `.env` |
 
-The OCR worker (`paperless-ocr-worker`) has no port, it only talks to RabbitMQ, RustFS and Elasticsearch.
+The OCR worker (`paperless-ocr-worker`) has no port, it only talks to RabbitMQ, RustFS and Elasticsearch. The GenAI worker (`paperless-genai-worker`) has no port either, it only talks to RabbitMQ.
 
 ### Sprint 3 Check: Upload leads to a worker log entry
 Upload a PDF via the Web UI or the script below, then look at the worker log:
@@ -127,6 +129,9 @@ cd paperless-rest
 ./gradlew check         # additionally fails if line coverage is below 70%
 
 cd ../paperless-ocr-worker
+./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
+
+cd ../paperless-genai-worker
 ./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
 ```
 

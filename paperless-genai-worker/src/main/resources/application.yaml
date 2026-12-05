@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: paperless-genai-worker
+
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME}
+    password: ${SPRING_RABBITMQ_PASSWORD}
+    # On an unexpected error retry 3 times (1s, 2s, 4s), then reject without requeue into the dead-letter queue
+    listener:
+      simple:
+        retry:
+          enabled: true
+          max-retries: 3
+          initial-interval: 1s
+          multiplier: 2
+
+paperless:
+  rabbitmq:
+    exchange: paperless.document.exchange
+    ocr-result-routing-key: document.ocr.result
+    genai-queue: paperless.genai.queue
+    genai-result-queue: paperless.genai.result.queue
+    genai-result-routing-key: document.genai.result
+    dead-letter-exchange: paperless.dlx
+    genai-dead-letter-queue: paperless.genai.dlq
+    genai-dead-letter-routing-key: document.genai.dead
+    genai-result-dead-letter-queue: paperless.genai.result.dlq
+    genai-result-dead-letter-routing-key: document.genai.result.dead
+
+logging:
+  level:
+    com.paperless.genai: INFO
