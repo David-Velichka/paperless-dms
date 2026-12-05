@@ -18,10 +18,17 @@ repositories {
 	mavenCentral()
 }
 
+dependencyManagement {
+	imports {
+		mavenBom("org.springframework.ai:spring-ai-bom:2.1.0")
+	}
+}
+
 dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-rabbitmq")
 	implementation("org.springframework.boot:spring-boot-starter-jackson")
 	implementation("org.springframework.boot:spring-boot-starter-validation")
+	implementation("org.springframework.ai:spring-ai-starter-model-google-genai")
 
 	compileOnly("org.projectlombok:lombok")
 	annotationProcessor("org.projectlombok:lombok")

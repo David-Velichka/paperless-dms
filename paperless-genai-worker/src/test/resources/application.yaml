@@ -9,6 +9,10 @@ spring:
         auto-startup: false
 
 paperless:
+  genai:
+    api-key: test-api-key
+    timeout: 60s
+    max-input-characters: 30000
   rabbitmq:
     exchange: paperless.document.exchange
     ocr-result-routing-key: document.ocr.result

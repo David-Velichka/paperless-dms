@@ -16,7 +16,18 @@ spring:
           initial-interval: 1s
           multiplier: 2
 
+  ai:
+    google:
+      genai:
+        chat:
+          model: gemini-3.5-flash-lite
+          temperature: 0.2
+
 paperless:
+  genai:
+    api-key: ${GEMINI_API_KEY}
+    timeout: 60s
+    max-input-characters: 30000
   rabbitmq:
     exchange: paperless.document.exchange
     ocr-result-routing-key: document.ocr.result
