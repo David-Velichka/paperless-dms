@@ -95,3 +95,5 @@ logging:
     org.hibernate.SQL: INFO
     # TRACE would log every bound SQL value, including the whole OCR text
     org.hibernate.orm.jdbc.bind: INFO
+    # The default WARN of the failed-message recoverer prints the message body (document text)
+    org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer: ERROR

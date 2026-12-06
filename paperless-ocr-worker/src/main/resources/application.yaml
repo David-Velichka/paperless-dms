@@ -49,3 +49,5 @@ paperless:
 logging:
   level:
     com.paperless.ocr: INFO
+    # The default WARN of the failed-message recoverer prints the message body (document text)
+    org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer: ERROR
