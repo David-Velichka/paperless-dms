@@ -104,6 +104,13 @@ All containers should report `running` (postgres, rabbitmq, rustfs and elasticse
 **Existing RabbitMQ volume:** `paperless.ocr.queue` and `paperless.ocr.result.queue` are declared with a dead-letter exchange (`paperless.dlx`). Failed OCR jobs land in `paperless.ocr.dlq`, OCR results the REST server could not store land in `paperless.ocr.result.dlq`. A broker that still holds one of the old queues without these arguments refuses the new declaration with `PRECONDITION_FAILED`, and `paperless-rest` and `paperless-ocr-worker` do not start. Delete both queues once in the RabbitMQ Management UI (Queues and Streams, Delete) or run `docker compose down -v`. Fresh clones are not affected.
 
 ### Troubleshooting
+- **After an upgrade documents stay `PROCESSING` and the REST log shows `violates check constraint`** (the OCR result ends in `paperless.ocr.result.dlq`): a database created by an older version has check constraints on the status columns that refuse `SUMMARIZING`. Drop them once (the data is kept), then move the waiting OCR results back as described under "A document stays `PROCESSING`" below:
+  ```sql
+  ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_current_status_check;
+  ALTER TABLE document_status_histories DROP CONSTRAINT IF EXISTS document_status_histories_status_check;
+  ALTER TABLE document_status_histories DROP CONSTRAINT IF EXISTS document_status_histories_previous_status_check;
+  ```
+  Run it with `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d paperless'`, or `docker compose down -v` (deletes all local data).
 - **Elasticsearch exits with `vm.max_map_count` too low** (Docker Desktop on Windows): `wsl -d docker-desktop sysctl -w vm.max_map_count=262144`, then `docker compose up -d` again.
 - **Web UI answers `502 Bad Gateway`** after only `paperless-rest` was recreated: nginx still points to the old container address. Run `docker compose restart paperless-webui`.
 - **`docker compose build` stops with `additional privileges requested`** (some Docker Compose versions on Windows): `$env:BUILDX_BAKE_ENTITLEMENTS_FS=0; docker compose build` (PowerShell) or `BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose build` (bash).
@@ -156,9 +163,10 @@ Every document has a status. A change is only accepted along these transitions, 
 | From | Allowed target status |
 |---|---|
 | `RECEIVED` | `PROCESSING`, `REJECTED` |
-| `PROCESSING` | `REVIEW_PENDING`, `REJECTED` |
+| `PROCESSING` | `SUMMARIZING` (system only), `REVIEW_PENDING`, `REJECTED` |
+| `SUMMARIZING` | `REVIEW_PENDING`, `REJECTED` |
 | `REVIEW_PENDING` | `COMPLETED`, `REJECTED`, `PROCESSING` |
 | `COMPLETED` | none (final) |
 | `REJECTED` | none (final) |
 
-The first two steps happen automatically: when the OCR worker starts a job the document moves to `PROCESSING`, when the text is recognized and indexed it moves to `REVIEW_PENDING`. A user then completes or rejects it in the web UI, which offers all 7 transitions above. Every change is stored in the status history with an optional comment (no comment is stored as `null`).
+The first steps happen automatically: when the OCR worker starts a job the document moves to `PROCESSING`, when the text is recognized and indexed it moves to `SUMMARIZING`, when the GenAI worker reports its result (a summary or a failure, the history comment says "Summary generated" or "Summary failed") it moves to `REVIEW_PENDING`. `SUMMARIZING` is never accepted as a manual target (`400`), the web UI never offers it. A user then completes or rejects the document in the web UI, which offers all 10 transitions above except the system-only one. Every change is stored in the status history with an optional comment (no comment is stored as `null`).

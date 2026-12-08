@@ -57,32 +57,33 @@ export const App: React.FC = () => {
     }
   }, [addToast]);
 
-  // Reload the list every 5 seconds while OCR is still running for a listed document
-  const isOcrRunning = documents.some((doc) => {
+  // Reload the list every 5 seconds while OCR or the summary is still running for a listed document
+  const isProcessingRunning = documents.some((doc) => {
     const status = getDocStatus(doc);
-    return status === 'RECEIVED' || status === 'PROCESSING';
+    return status === 'RECEIVED' || status === 'PROCESSING' || status === 'SUMMARIZING';
   });
   const isModalOpen = isUploadOpen || selectedDoc !== null || docToDelete !== null;
 
   useEffect(() => {
-    if (!isOcrRunning || isModalOpen) return;
+    if (!isProcessingRunning || isModalOpen) return;
 
     const timer = setInterval(() => {
       loadDocuments(searchQuery, true);
     }, 5000);
     return () => clearInterval(timer);
-  }, [isOcrRunning, isModalOpen, searchQuery, loadDocuments]);
+  }, [isProcessingRunning, isModalOpen, searchQuery, loadDocuments]);
 
-  // The open details dialog also follows the OCR: reload its document and history every 5 seconds
+  // The open details dialog also follows OCR and summary: reload its document and history every 5 seconds
   const openDocId = selectedDoc ? selectedDoc.id : null;
   // Id of the document in the open dialog, read by async handlers so a late answer cannot reopen a closed dialog
   const openDocIdRef = useRef<number | null>(null);
   openDocIdRef.current = openDocId;
   const openDocStatus = selectedDoc ? getDocStatus(selectedDoc) : null;
-  const isOpenDocOcrRunning = openDocStatus === 'RECEIVED' || openDocStatus === 'PROCESSING';
+  const isOpenDocProcessingRunning =
+    openDocStatus === 'RECEIVED' || openDocStatus === 'PROCESSING' || openDocStatus === 'SUMMARIZING';
 
   useEffect(() => {
-    if (openDocId === null || !isOpenDocOcrRunning) return;
+    if (openDocId === null || !isOpenDocProcessingRunning) return;
 
     // Set to true when the dialog closes or switches, so a late answer is ignored and cannot reopen it
     let cancelled = false;
@@ -104,7 +105,7 @@ export const App: React.FC = () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [openDocId, isOpenDocOcrRunning]);
+  }, [openDocId, isOpenDocProcessingRunning]);
 
   // Debounce search query changes
   useEffect(() => {

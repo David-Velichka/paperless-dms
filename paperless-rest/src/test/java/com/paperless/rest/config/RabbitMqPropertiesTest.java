@@ -38,7 +38,14 @@ class RabbitMqPropertiesTest {
                         "paperless.rabbitmq.ocr-dead-letter-queue=dlq",
                         "paperless.rabbitmq.ocr-dead-letter-routing-key=dead-key",
                         "paperless.rabbitmq.ocr-result-dead-letter-queue=result-dlq",
-                        "paperless.rabbitmq.ocr-result-dead-letter-routing-key=result-dead-key")
+                        "paperless.rabbitmq.ocr-result-dead-letter-routing-key=result-dead-key",
+                        "paperless.rabbitmq.genai-queue=genai-queue",
+                        "paperless.rabbitmq.genai-dead-letter-queue=genai-dlq",
+                        "paperless.rabbitmq.genai-dead-letter-routing-key=genai-dead-key",
+                        "paperless.rabbitmq.genai-result-queue=genai-result-queue",
+                        "paperless.rabbitmq.genai-result-routing-key=genai-result-key",
+                        "paperless.rabbitmq.genai-result-dead-letter-queue=genai-result-dlq",
+                        "paperless.rabbitmq.genai-result-dead-letter-routing-key=genai-result-dead-key")
                 .run(context -> {
                     RabbitMqProperties properties = context.getBean(RabbitMqProperties.class);
                     assertNotNull(properties);
@@ -52,6 +59,13 @@ class RabbitMqPropertiesTest {
                     assertEquals("dead-key", properties.ocrDeadLetterRoutingKey());
                     assertEquals("result-dlq", properties.ocrResultDeadLetterQueue());
                     assertEquals("result-dead-key", properties.ocrResultDeadLetterRoutingKey());
+                    assertEquals("genai-queue", properties.genaiQueue());
+                    assertEquals("genai-dlq", properties.genaiDeadLetterQueue());
+                    assertEquals("genai-dead-key", properties.genaiDeadLetterRoutingKey());
+                    assertEquals("genai-result-queue", properties.genaiResultQueue());
+                    assertEquals("genai-result-key", properties.genaiResultRoutingKey());
+                    assertEquals("genai-result-dlq", properties.genaiResultDeadLetterQueue());
+                    assertEquals("genai-result-dead-key", properties.genaiResultDeadLetterRoutingKey());
                 });
     }
 
@@ -72,7 +86,14 @@ class RabbitMqPropertiesTest {
                         "paperless.rabbitmq.ocr-dead-letter-queue=dlq",
                         "paperless.rabbitmq.ocr-dead-letter-routing-key=dead-key",
                         "paperless.rabbitmq.ocr-result-dead-letter-queue=result-dlq",
-                        "paperless.rabbitmq.ocr-result-dead-letter-routing-key=result-dead-key")
+                        "paperless.rabbitmq.ocr-result-dead-letter-routing-key=result-dead-key",
+                        "paperless.rabbitmq.genai-queue=genai-queue",
+                        "paperless.rabbitmq.genai-dead-letter-queue=genai-dlq",
+                        "paperless.rabbitmq.genai-dead-letter-routing-key=genai-dead-key",
+                        "paperless.rabbitmq.genai-result-queue=genai-result-queue",
+                        "paperless.rabbitmq.genai-result-routing-key=genai-result-key",
+                        "paperless.rabbitmq.genai-result-dead-letter-queue=genai-result-dlq",
+                        "paperless.rabbitmq.genai-result-dead-letter-routing-key=genai-result-dead-key")
                 .run(context -> {
                     assertNotNull(context.getStartupFailure());
                     assertTrue(context.getStartupFailure().getMessage().contains("paperless.rabbitmq"));

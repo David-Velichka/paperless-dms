@@ -3,6 +3,7 @@ import { DocumentItem, DocumentStatus } from '../types';
 export const STATUS_TRANSITIONS: Record<DocumentStatus, DocumentStatus[]> = {
   RECEIVED: ['PROCESSING', 'REJECTED'],
   PROCESSING: ['REVIEW_PENDING', 'REJECTED'],
+  SUMMARIZING: ['REVIEW_PENDING', 'REJECTED'],
   REVIEW_PENDING: ['COMPLETED', 'REJECTED', 'PROCESSING'],
   COMPLETED: [],
   REJECTED: []

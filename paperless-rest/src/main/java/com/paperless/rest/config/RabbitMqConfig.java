@@ -84,6 +84,62 @@ public class RabbitMqConfig {
                 .with(properties.ocrResultDeadLetterRoutingKey());
     }
 
+    // The REST server declares the GenAI queue too because it moves the document to SUMMARIZING,
+    // so the OCR result event waits here even if the GenAI worker never ran. Declared identically in the worker.
+    @Bean
+    public Queue genaiQueue(RabbitMqProperties properties) {
+        return QueueBuilder.durable(properties.genaiQueue())
+                .deadLetterExchange(properties.deadLetterExchange())
+                .deadLetterRoutingKey(properties.genaiDeadLetterRoutingKey())
+                .build();
+    }
+
+    @Bean
+    public Binding genaiBinding(Queue genaiQueue, DirectExchange documentExchange, RabbitMqProperties properties) {
+        return BindingBuilder.bind(genaiQueue).to(documentExchange).with(properties.ocrResultRoutingKey());
+    }
+
+    // Summary results of the GenAI worker, declared identically in the worker
+    @Bean
+    public Queue genaiResultQueue(RabbitMqProperties properties) {
+        return QueueBuilder.durable(properties.genaiResultQueue())
+                .deadLetterExchange(properties.deadLetterExchange())
+                .deadLetterRoutingKey(properties.genaiResultDeadLetterRoutingKey())
+                .build();
+    }
+
+    @Bean
+    public Binding genaiResultBinding(Queue genaiResultQueue, DirectExchange documentExchange,
+                                      RabbitMqProperties properties) {
+        return BindingBuilder.bind(genaiResultQueue).to(documentExchange).with(properties.genaiResultRoutingKey());
+    }
+
+    // Summary jobs that were rejected or failed after all retries land here
+    @Bean
+    public Queue genaiDeadLetterQueue(RabbitMqProperties properties) {
+        return new Queue(properties.genaiDeadLetterQueue(), true);
+    }
+
+    @Bean
+    public Binding genaiDeadLetterBinding(Queue genaiDeadLetterQueue, DirectExchange deadLetterExchange,
+                                          RabbitMqProperties properties) {
+        return BindingBuilder.bind(genaiDeadLetterQueue).to(deadLetterExchange)
+                .with(properties.genaiDeadLetterRoutingKey());
+    }
+
+    // Summary results that could not be stored after all retries land here instead of being lost
+    @Bean
+    public Queue genaiResultDeadLetterQueue(RabbitMqProperties properties) {
+        return new Queue(properties.genaiResultDeadLetterQueue(), true);
+    }
+
+    @Bean
+    public Binding genaiResultDeadLetterBinding(Queue genaiResultDeadLetterQueue, DirectExchange deadLetterExchange,
+                                                RabbitMqProperties properties) {
+        return BindingBuilder.bind(genaiResultDeadLetterQueue).to(deadLetterExchange)
+                .with(properties.genaiResultDeadLetterRoutingKey());
+    }
+
     @Bean
     public MessageConverter messageConverter() {
         return new JacksonJsonMessageConverter();

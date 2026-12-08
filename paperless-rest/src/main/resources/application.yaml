@@ -62,6 +62,13 @@ paperless:
     ocr-dead-letter-routing-key: document.ocr.dead
     ocr-result-dead-letter-queue: paperless.ocr.result.dlq
     ocr-result-dead-letter-routing-key: document.ocr.result.dead
+    genai-queue: paperless.genai.queue
+    genai-dead-letter-queue: paperless.genai.dlq
+    genai-dead-letter-routing-key: document.genai.dead
+    genai-result-queue: paperless.genai.result.queue
+    genai-result-routing-key: document.genai.result
+    genai-result-dead-letter-queue: paperless.genai.result.dlq
+    genai-result-dead-letter-routing-key: document.genai.result.dead
   rustfs:
     endpoint: ${RUSTFS_ENDPOINT:http://localhost:9000}
     access-key: ${RUSTFS_ACCESS_KEY}

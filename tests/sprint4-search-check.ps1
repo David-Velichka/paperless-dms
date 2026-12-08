@@ -18,16 +18,16 @@ if (-not $documentId) {
 }
 Write-Host "Uploaded document $documentId" -ForegroundColor Green
 
-# Wait until the OCR result is back (status REVIEW_PENDING)
+# Wait until the OCR result is back (status SUMMARIZING or REVIEW_PENDING, the search needs no summary)
 $status = ""
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
     $status = (curl.exe -s "$BaseUrl/documents/$documentId" | ConvertFrom-Json).currentStatus
-    if ($status -eq "REVIEW_PENDING") { break }
+    if ($status -eq "SUMMARIZING" -or $status -eq "REVIEW_PENDING") { break }
     Start-Sleep -Seconds 2
 }
 Write-Host "Status: $status"
-if ($status -ne "REVIEW_PENDING") {
+if ($status -ne "SUMMARIZING" -and $status -ne "REVIEW_PENDING") {
     Write-Host "OCR did not finish within $TimeoutSeconds seconds" -ForegroundColor Red
     exit 1
 }
