@@ -40,6 +40,32 @@ paperless:
     genai-result-dead-letter-queue: paperless.genai.result.dlq
     genai-result-dead-letter-routing-key: document.genai.result.dead
 
+resilience4j:
+  # Up to 4 attempts with waits of 10s, 20s and 40s, only for outages and rate limits (not for bad requests)
+  retry:
+    instances:
+      gemini:
+        max-attempts: 4
+        wait-duration: 10s
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - com.paperless.genai.exception.GenAiUnavailableException
+  # Opens when 50% of the last 10 calls failed (at least 5 calls), then rejects calls for 30s without asking Gemini.
+  # Rate limits and bad requests do not count as failures.
+  circuitbreaker:
+    instances:
+      gemini:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        record-exceptions:
+          - com.paperless.genai.exception.GenAiUnavailableException
+        ignore-exceptions:
+          - com.paperless.genai.exception.GenAiRateLimitException
+          - com.paperless.genai.exception.GenAiRequestException
+
 logging:
   level:
     com.paperless.genai: INFO

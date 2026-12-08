@@ -29,6 +29,9 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-jackson")
 	implementation("org.springframework.boot:spring-boot-starter-validation")
 	implementation("org.springframework.ai:spring-ai-starter-model-google-genai")
+	// Retry and circuit breaker annotations need AspectJ on the classpath
+	implementation("io.github.resilience4j:resilience4j-spring-boot4:2.4.0")
+	implementation("org.springframework.boot:spring-boot-starter-aspectj")
 
 	compileOnly("org.projectlombok:lombok")
 	annotationProcessor("org.projectlombok:lombok")

@@ -24,3 +24,27 @@ paperless:
     genai-dead-letter-routing-key: document.genai.dead
     genai-result-dead-letter-queue: paperless.genai.result.dlq
     genai-result-dead-letter-routing-key: document.genai.result.dead
+
+resilience4j:
+  # Same as the main file, only with short waits so the tests run fast
+  retry:
+    instances:
+      gemini:
+        max-attempts: 4
+        wait-duration: 10ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - com.paperless.genai.exception.GenAiUnavailableException
+  circuitbreaker:
+    instances:
+      gemini:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 1s
+        record-exceptions:
+          - com.paperless.genai.exception.GenAiUnavailableException
+        ignore-exceptions:
+          - com.paperless.genai.exception.GenAiRateLimitException
+          - com.paperless.genai.exception.GenAiRequestException

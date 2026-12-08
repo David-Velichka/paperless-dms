@@ -6,6 +6,8 @@ import com.paperless.genai.exception.GenAiRateLimitException;
 import com.paperless.genai.exception.GenAiRequestException;
 import com.paperless.genai.exception.GenAiUnavailableException;
 import com.paperless.genai.service.SummaryGenerator;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -37,6 +39,10 @@ public class GeminiSummaryGenerator implements SummaryGenerator {
         this.properties = properties;
     }
 
+    // Resilience4j applies the retry around the circuit breaker, so every attempt is counted and an open circuit is not retried.
+    // No fallback method: the FAILED result of SummaryJobServiceImpl is the fallback.
+    @Retry(name = "gemini")
+    @CircuitBreaker(name = "gemini")
     @Override
     public String summarize(String text) {
         // The text must not close the delimiter itself
