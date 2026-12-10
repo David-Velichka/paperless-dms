@@ -139,7 +139,7 @@ export const App: React.FC = () => {
 
     try {
       const uploaded = await API.uploadDocument(file, title);
-      addToast(`Document "${uploaded.title || uploaded.originalFilename}" uploaded successfully! Text recognition is running, the content is searchable in a few seconds.`);
+      addToast(`Document "${uploaded.title || uploaded.originalFilename}" uploaded successfully! Text recognition and summary run in the background.`);
       await loadDocuments(searchQuery);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to upload document';
