@@ -1,6 +1,6 @@
 # Architecture & Design Decisions
 
-State: Sprint 4 (version 0.4.0). Planned components of later sprints are shown dashed.
+State: Sprint 5 (version 0.5.0).
 
 ## 1. Components
 
@@ -19,12 +19,17 @@ flowchart LR
     MQ -->|"paperless.ocr.result.queue"| REST
     Kibana["Kibana :5601"] --> ES
 
-    MQ -.-> GenAI["GenAI worker"]
+    MQ -->|"paperless.genai.queue"| GenAI["paperless-genai-worker<br/>Spring Boot + Spring AI<br/>network genai"]
+    GenAI -->|"SummaryResultMessage"| MQ
+    MQ -->|"paperless.genai.result.queue"| REST
+    GenAI -->|"HTTPS + API key"| Gemini(["Google Gemini API"])
 ```
 
-All services run with `docker compose up`. The REST server waits for healthy PostgreSQL, RabbitMQ, RustFS and Elasticsearch containers, the worker for RabbitMQ, RustFS and Elasticsearch (`depends_on` + `healthcheck`). Kibana is only used to look at the document index, no application depends on it.
+All services run with `docker compose up`. The REST server waits for healthy PostgreSQL, RabbitMQ, RustFS and Elasticsearch containers, the OCR worker for RabbitMQ, RustFS and Elasticsearch, the GenAI worker for RabbitMQ (`depends_on` + `healthcheck`). Kibana is only used to look at the document index, no application depends on it.
 
-PostgreSQL belongs to the REST server alone. The worker has no database access, it only reads the PDF from RustFS, writes to Elasticsearch and sends its result back as a message.
+PostgreSQL belongs to the REST server alone. The OCR worker has no database access, it only reads the PDF from RustFS, writes to Elasticsearch and sends its result back as a message. The GenAI worker needs even less: the OCR text travels inside the OCR result event, so it needs no database, no RustFS and no Elasticsearch.
+
+Network isolation: the OCR worker is only on the internal network `ocr-internal` (no internet). The GenAI worker is only on the network `genai` that it shares with RabbitMQ. It needs internet access for Gemini and nothing else, so it cannot reach PostgreSQL, RustFS or Elasticsearch. It runs with `cap_drop: ALL` and `no-new-privileges`. The Gemini API key comes from `.env` (`GEMINI_API_KEY`) as an environment variable of this one container, no browser client and no other container sees it.
 
 ## 2. Document Pipeline
 
@@ -37,6 +42,8 @@ sequenceDiagram
     participant MQ as RabbitMQ
     participant W as OcrJobServiceImpl (worker)
     participant ES as Elasticsearch
+    participant G as SummaryJobServiceImpl (GenAI worker)
+    participant AI as Google Gemini
 
     UI->>S: POST /api/v1/documents/upload
     S->>FS: store PDF (key = UUID.pdf)
@@ -52,15 +59,35 @@ sequenceDiagram
     W->>W: Ghostscript (PDF to PNG, 300 dpi) + Tesseract per page
     W->>ES: index id = documentId, originalFilename, content
     W->>MQ: OcrResultMessage COMPLETED + OCR text
+    Note over MQ: the exchange copies the event into paperless.ocr.result.queue and paperless.genai.queue
     MQ->>S: COMPLETED
-    S->>DB: store ocrText, status REVIEW_PENDING
+    S->>DB: store ocrText, status SUMMARIZING
+    MQ->>G: COMPLETED (STARTED is ignored)
+    G->>AI: system prompt + OCR text between document tags (first 30000 characters)
+    AI-->>G: summary
+    G->>MQ: SummaryResultMessage COMPLETED + summary (FAILED + no summary if Gemini fails)
+    MQ->>S: summary result
+    S->>DB: store summary, status REVIEW_PENDING ("Summary generated" or "Summary failed")
     UI->>S: GET /api/v1/documents/search?query=Hello
     S->>ES: multi_match content + originalFilename, fuzziness AUTO
     S->>DB: load hits by id, append title matches
     S-->>UI: documents
 ```
 
-The web UI reloads the list every 5 seconds while a listed document is `RECEIVED` or `PROCESSING`, so the status changes appear without a page reload. While a dialog is open the list pauses, and an open details dialog refreshes its own document and history every 5 seconds instead.
+The web UI reloads the list every 5 seconds while a listed document is `RECEIVED`, `PROCESSING` or `SUMMARIZING`, so the status changes appear without a page reload. While a dialog is open the list pauses, and an open details dialog refreshes its own document and history every 5 seconds instead.
+
+### Messaging
+
+All messages go through the durable direct exchange `paperless.document.exchange` as JSON (`JacksonJsonMessageConverter`). Rejected or exhausted messages are dead-lettered through the direct exchange `paperless.dlx`.
+
+| Queue | Routing key | Producer | Consumer | Dead-letter queue (routing key) |
+| :--- | :--- | :--- | :--- | :--- |
+| `paperless.ocr.queue` | `document.ocr` | `OcrMessageProducer` (REST) | `OcrMessageListener` (OCR worker) | `paperless.ocr.dlq` (`document.ocr.dead`) |
+| `paperless.ocr.result.queue` | `document.ocr.result` | `RabbitOcrResultPublisher` (OCR worker) | `OcrResultListener` (REST) | `paperless.ocr.result.dlq` (`document.ocr.result.dead`) |
+| `paperless.genai.queue` | `document.ocr.result` (same key, a copy of every OCR result event) | `RabbitOcrResultPublisher` (OCR worker) | `SummaryJobListener` (GenAI worker) | `paperless.genai.dlq` (`document.genai.dead`) |
+| `paperless.genai.result.queue` | `document.genai.result` | `RabbitSummaryResultPublisher` (GenAI worker) | `SummaryResultListener` (REST) | `paperless.genai.result.dlq` (`document.genai.result.dead`) |
+
+The automatic status steps are `RECEIVED` -> `PROCESSING` ("OCR started") -> `SUMMARIZING` ("OCR completed") -> `REVIEW_PENDING` ("Summary generated" or "Summary failed"). `DocumentServiceImpl` walks them with one private helper (`walkStatus`) shared by `completeOcr`, `completeSummary` and `markSummaryFailed`.
 
 ## 3. Layers in paperless-rest
 
@@ -68,11 +95,13 @@ The web UI reloads the list every 5 seconds while a listed document is `RECEIVED
 | :--- | :--- | :--- |
 | Presentation | `controller`, `dto`, `mapper` | REST endpoints, CRUD specific DTOs, MapStruct DTO <-> model mappers |
 | Business | `service`, `service.impl`, `service.model`, `service.validation` | Service interfaces + implementations, domain models, validators, interfaces for every integration (`DocumentStorage`, `DocumentSearchIndex`, `OcrJobPublisher`) |
-| Integration | `storage`, `search`, `messaging` | `RustFsDocumentStorage` (AWS SDK), `ElasticsearchDocumentSearchIndex`, `OcrMessageProducer` and `OcrResultListener` |
+| Integration | `storage`, `search`, `messaging` | `RustFsDocumentStorage` (AWS SDK), `ElasticsearchDocumentSearchIndex`, `OcrMessageProducer`, `OcrResultListener` and `SummaryResultListener` |
 | Data access | `dal.persistence`, `dal.entity`, `dal.repository`, `dal.mapper` | Persistence services (only place with entities), JPA entities, Spring Data repositories |
 | Cross-cutting | `exception`, `config` | Layer specific exceptions, `GlobalExceptionHandler`, validated properties per area (`RabbitMqProperties`, `RustFsProperties`) |
 
 The business layer never sees JPA entities or SDK classes. Controllers only see DTOs and domain models. The worker uses the same split: `service` holds the interfaces (`DocumentStorage`, `OcrEngine`, `DocumentIndexer`, `OcrResultPublisher`), the technical packages (`storage`, `ocr`, `search`, `messaging`) hold the implementations.
+
+The GenAI worker (`com.paperless.genai`) follows the same split with three interfaces in `service` (`SummaryGenerator`, `SummaryJobService`, `SummaryResultPublisher`). `GeminiSummaryGenerator` (package `genai`) implements the Gemini call, `RabbitSummaryResultPublisher` and `SummaryJobListener` (package `messaging`) the messaging, `SummaryJobServiceImpl` (`service.impl`) the job. It has no layers of its own beyond that and no mapper: it stores nothing and only exchanges two message records.
 
 ## 4. Design Decisions
 
@@ -82,17 +111,25 @@ The business layer never sees JPA entities or SDK classes. Controllers only see 
 | RustFS through the AWS SDK for Java v2 | RustFS is S3 compatible and its Java guide uses the AWS SDK. One bucket `paperless-documents`, created at startup if missing, unique object keys (`UUID.pdf`). |
 | Tess4J for OCR, Ghostscript as a separate process | Tesseract reads images, not PDFs. Ghostscript renders every page to PNG first. Tess4J has no Ghostscript binding, so `gs` runs through `ProcessBuilder` with a timeout. |
 | Indexing inside the OCR worker (`ElasticsearchDocumentIndexer`) | The worker already has the text. A third application would only forward it. |
-| Result back as an event (`OcrResultMessage` with `STARTED` and `COMPLETED`) | The database stays owned by the REST server. A later GenAI worker can bind its own queue to the same routing key and get a copy. |
+| Result back as an event (`OcrResultMessage` with `STARTED` and `COMPLETED`) | The database stays owned by the REST server. The GenAI worker binds its own queue to the same routing key and gets a copy (see "Second queue on the OCR result event"). |
 | OCR text inside the `COMPLETED` message | The worker has no database access and the text is small compared to the PDF. |
 | Index holds only id, filename and content, not the title | The title can change in PostgreSQL at any time. The search adds the SQL title matches, so a document is findable by title right after the upload. |
 | Search results are always loaded from PostgreSQL | Elasticsearch is not the source of truth. Deleted documents never show up, the status is always current. |
 | No own index mapping | Elasticsearch derives `text` fields (analyzed, fuzzy possible) with a `.keyword` sub-field on the first save. |
-| Direct exchange `paperless.document.exchange` | Producer does not need to know the queue. Routing keys `document.ocr` and `document.ocr.result`. |
+| Direct exchange `paperless.document.exchange` | Producer does not need to know the queue. Routing keys `document.ocr`, `document.ocr.result` and `document.genai.result`. |
 | `@Transactional` upload + transacted RabbitMQ channel | Metadata, history and message belong together. The message is only delivered after the database commit, so the worker never gets an id that is not in the database yet. |
-| Both listeners: 3 retries with backoff, then dead-letter queue | Short failures get a second chance. After that a job lands in `paperless.ocr.dlq` and a result in `paperless.ocr.result.dlq` (both through the exchange `paperless.dlx`) instead of being redelivered endlessly or lost, and stays visible for manual replay. |
+| All listeners: 3 retries with backoff, then dead-letter queue | Short failures get a second chance. After that a message lands in the dead-letter queue of its queue (`paperless.ocr.dlq`, `paperless.ocr.result.dlq`, `paperless.genai.dlq`, `paperless.genai.result.dlq`, all through the exchange `paperless.dlx`) instead of being redelivered endlessly or lost, and stays visible for manual replay. |
 | Document list sorted by upload time, newest first | A fixed order: without it the database returns rows in storage order and an edited document would jump to another position. |
-| Durable queues declared by both apps with identical arguments | Declaration is idempotent, so the start order of the containers does not matter. |
+| Durable queues declared by every app that uses them, with identical arguments | Declaration is idempotent, so the start order of the containers does not matter. |
 | Status checked before every automatic change | A repeated `STARTED` or `COMPLETED` (redelivery) is ignored, a document the user already rejected keeps its status. |
+| Second queue on the OCR result event | `paperless.genai.queue` is bound to the same routing key `document.ocr.result` as the REST queue, so the direct exchange copies every OCR result event into both queues and the OCR worker does not change. A second consumer on `paperless.ocr.result.queue` would steal events from the REST server, a second queue does not. The worker acts on `COMPLETED` (it carries the text) and ignores `STARTED`. The REST server declares the GenAI queue too, because it moves the document to `SUMMARIZING`: if the worker never started, the event waits in the queue instead of being dropped by the exchange. |
+| Summary comes back as an event (`SummaryResultMessage` with `COMPLETED` or `FAILED`) | The GenAI worker has no database access, like the OCR worker. `FAILED` lets the document leave `SUMMARIZING` when Gemini cannot deliver, so no document waits for a summary that never comes. |
+| Spring AI with an own Gemini client | `ChatClient` (Spring AI) with the model `gemini-3.5-flash-lite` and temperature 0.2. The `com.google.genai.Client` bean is built in `GenAiConfig`: the API key comes from the validated `GenAiProperties` (the application does not start without it), the HTTP timeout is set (Spring AI has no property for it) and the SDK's own retry is switched off to a single attempt, so retries happen in one place only. The older model `gemini-2.5-flash` is deprecated, `gemini-3.5-flash-lite` is the stable model recommended for new projects. No output token limit: thinking tokens count against it and could cut the answer to nothing, so the worker cuts the summary itself. |
+| Fixed system prompt, text cut to 30000 characters, summary cut to 2000 characters | Instruction, context and output format are fixed in `GeminiSummaryGenerator`. The OCR text is wrapped in `<document>` tags, the prompt tells the model that this is data and to ignore instructions inside it, and the tags are removed from the text so it cannot close the delimiter. The limits keep the request small for the free quota and protect the list and poll responses from a manipulated document. |
+| Status `SUMMARIZING` between `PROCESSING` and `REVIEW_PENDING` | The document is only ready for review when the whole pipeline ran, and the user sees that a summary is still being generated. The automatic steps are walked in a fixed order, so out-of-order results (REST server down, redelivery) still end correctly with a complete history. |
+| `SUMMARIZING` is set by the system only | A manually set `SUMMARIZING` would wait for a summary that no job produces. The status request refuses it with `400` (Bean Validation `@AssertTrue` in `DocumentStatusChangeRequestDto`), neither UI offers it. `PROCESSING` -> `REVIEW_PENDING` stays for the manual path, and `SUMMARIZING` -> `REVIEW_PENDING` / `REJECTED` let a user move on when the worker is down. |
+| Three exceptions for Gemini failures, one catch | `GeminiSummaryGenerator` turns every failure into `GenAiRequestException` (4xx except 429: invalid key, bad request, blocked content, empty answer), `GenAiRateLimitException` (429, extends `GenAiUnavailableException`) or `GenAiUnavailableException` (5xx, timeout, I/O). Messages carry only the HTTP status, no vendor details. `SummaryJobServiceImpl` catches `RuntimeException` around the generator call only and publishes `FAILED`, so every failure of the external call ends as a defined result event. |
+| One retry layer for Gemini failures | Timeout, retry with backoff and circuit breaker sit on `GeminiSummaryGenerator.summarize`. The SDK retry is off, and Spring AI's own retry never applies to the Gemini model. The AMQP listener retry stays for everything outside the Gemini call (broken message, failing publish). Nested layers would multiply calls and quota. A rate limit is retried like an outage but does not open the circuit, because a burst of uploads is a quota problem, not an outage. |
 | Optimistic locking (`@Version`) | Concurrent updates return `409 Conflict` instead of silently overwriting data. |
 | No Flyway yet, schema from `ddl-auto: update`, no foreign key on the history table | Two tables that changed often during the sprints. The service deletes history and document in one transaction, an index on `document_id` keeps the history lookup fast. Migrations can be added once the schema is stable. |
 
@@ -109,6 +146,36 @@ The business layer never sees JPA entities or SDK classes. Controllers only see 
 | REST server cannot store an OCR result (database down) | AMQP listener retry 3x (1 s, 2 s, 4 s), then dead-letter queue | event in `paperless.ocr.result.dlq`, nothing is lost, it can be published again once the database is back |
 | Ghostscript hangs | process timeout 120 s, the process is killed | `OcrException`, retried like other worker failures |
 | Elasticsearch down on delete | best effort | document deleted, `WARN`, the leftover index entry never shows up |
+| Invalid or placeholder API key (Gemini answers 400 or 403) | `GenAiRequestException`: not retried, ignored by the circuit breaker, caught in `SummaryJobServiceImpl` | `FAILED` result, document ends in `REVIEW_PENDING` without summary, history comment "Summary failed" |
+| Rate limit (429) | `GenAiRateLimitException`: retried with backoff (4 attempts, 10 s, 20 s, 40 s), the circuit breaker ignores it | usually a summary after a later attempt, otherwise `FAILED` and "Summary failed". The circuit stays closed, so the next document is tried normally |
+| Gemini outage or timeout (5xx, I/O, 60 s timeout) | `GenAiUnavailableException`: same retry, counted by the circuit breaker | `FAILED` result after the last attempt. After enough failures the circuit opens for 30 s and documents fail at once (`CallNotPermittedException`) without asking Gemini |
+| Empty answer or empty OCR text | empty answer: `GenAiRequestException`. Empty text: no Gemini call | `FAILED` result, "Summary failed" |
+| GenAI worker is down | the OCR result event waits in `paperless.genai.queue` | document stays `SUMMARIZING`, the worker catches up when it starts. Meanwhile a user can move the document to `REVIEW_PENDING` or `REJECTED` |
+| GenAI worker was never started | the REST server declares `paperless.genai.queue` and its binding too | same as above, no event is dropped by the exchange |
+| Publishing the summary result fails after a successful Gemini call | AMQP listener retry 3x runs the whole job again (costs quota) | after the last retry the event is in `paperless.genai.dlq`, the document stays `SUMMARIZING` until a user moves it on |
+| Document deleted while its summary is generated | `completeSummary` and `markSummaryFailed` look the document up first | `WARN` `Ignored summary for a missing document`, nothing stored, no error, no retry |
+| Results arrive out of order (REST server was down while the worker finished) | `walkStatus` walks the missing statuses from the current status, a concurrent save of the same document fails with an optimistic lock exception and the listener retry reloads it | the document ends in `REVIEW_PENDING` with `ocrText`, summary and a complete history |
+| Invalid summary result (no id or status) or `COMPLETED` without summary | invalid: reject without requeue. No summary: `markSummaryFailed` | invalid: message in `paperless.genai.result.dlq`. No summary: document leaves `SUMMARIZING` |
+
+### Stability patterns around the Gemini call
+
+| Pattern | Configuration |
+| :--- | :--- |
+| Timeout | `paperless.genai.timeout` 60 s per attempt, set on the Gemini `Client` in `GenAiConfig` |
+| Retry with backoff | Resilience4j `@Retry(name = "gemini")`: 4 attempts, 10 s start, factor 2 (10 s, 20 s, 40 s), only for `GenAiUnavailableException` (which includes the 429 subclass) |
+| Circuit breaker | Resilience4j `@CircuitBreaker(name = "gemini")`: window 10 calls, at least 5 calls, 50% failure rate, open for 30 s. Records `GenAiUnavailableException`, ignores `GenAiRateLimitException` and `GenAiRequestException` |
+| Fallback | no fallback method: `SummaryJobServiceImpl` catches the exception and publishes the `FAILED` result |
+| Dead-letter queues | `paperless.genai.dlq` and `paperless.genai.result.dlq` for everything outside the Gemini call |
+
+Both annotations sit on `GeminiSummaryGenerator.summarize` and need AspectJ (`spring-boot-starter-aspectj`). The retry wraps the circuit breaker, so every attempt is counted and an open circuit is not retried. The configuration is in the `resilience4j` block of the worker's `application.yaml`.
+
+### Known limits
+
+- A redelivered OCR `COMPLETED` event calls Gemini a second time. The REST server stores the newer summary and keeps the status.
+- After the Gemini retries a document ends in `REVIEW_PENDING` without summary. There is no later automatic retry and no regenerate button.
+- Only the first 30000 characters are summarized, the summary is cut at 2000 characters. Summaries differ between runs.
+- Prompt injection inside a document is only mitigated by the system prompt and the removed delimiter tags.
+- The summary is not part of the Elasticsearch index, the search covers the OCR text, the filename and the title.
 
 ## 6. Error Handling & Logging
 
@@ -124,9 +191,9 @@ The business layer never sees JPA entities or SDK classes. Controllers only see 
 | Search | `SearchException` | none, handled by the circuit breaker fallback |
 | Anything else | `Exception` fallback | 500 with generic message |
 
-The worker has its own exceptions (`StorageException`, `DocumentNotFoundInStorageException`, `OcrException`, `IndexingException`). They decide between retry and reject.
+The worker has its own exceptions (`StorageException`, `DocumentNotFoundInStorageException`, `OcrException`, `IndexingException`). They decide between retry and reject. The GenAI worker has `GenAiRequestException`, `GenAiRateLimitException` and `GenAiUnavailableException`, they decide between retry, circuit breaker and a `FAILED` result.
 
-Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for events (upload, OCR started, indexed, result stored), `WARN` for rejected or ignored input, `ERROR` with the exception as last argument. File content, OCR text and credentials are never logged, only their length. A document can be followed through both apps by its `documentId` and `storageKey`.
+Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for events (upload, OCR started, indexed, result stored, summary received), `WARN` for rejected or ignored input and failed Gemini attempts (`Gemini call failed httpStatus=... retryable=...`), `ERROR` with the exception as last argument. File content, OCR text, summary text, prompts and the API key are never logged, only their length (and the Gemini token count). A document can be followed through all three apps by its `documentId` (and `storageKey`).
 
 ## 7. Testing Strategy
 
@@ -134,9 +201,12 @@ Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for e
 - Controller slice tests with `@WebMvcTest` + `MockMvc` check status codes, JSON and ProblemDetail responses.
 - Persistence tests with `@DataJpaTest` on an in-memory H2 database (PostgreSQL mode), so no container is needed.
 - Context tests (`@SpringBootTest`) start each application with mocked infrastructure. A small Spring context test checks the circuit breaker and its fallback.
+- GenAI worker: unit tests for `GeminiSummaryGenerator` use a mocked `ChatModel` (`ChatClient.builder(chatModel)`), so the prompt, the tag removal, both length limits and the mapping of 400, 403, 429, 503 and timeouts to the three exceptions are tested without Gemini. `SummaryJobServiceImpl`, `SummaryJobListener` and the publisher are tested with Mockito.
+- `GeminiSummaryGeneratorResilienceTest` starts the whole worker context with a mocked `ChatModel` and short waits (test `application.yaml`): it is the only proof that the `@Retry` and `@CircuitBreaker` annotations are active (503 is called 4 times, 400 once, 429 is retried and keeps the circuit closed, the circuit opens after enough failures).
+- No test and no CI job calls Gemini, so CI needs no API key (`.env.example` holds a placeholder). The real Gemini call is only checked by hand, because it needs a key and costs free quota.
 - `TesseractOcrEngineTest` runs a real OCR on `HelloWorld.pdf`. It is skipped without `gs` and Tesseract (Windows) and runs in CI.
-- Coverage with JaCoCo in both Gradle projects: `./gradlew check` fails below 70% line coverage.
-- Manual end-to-end checks: `tests/sprint3-queue-check.ps1` (upload reaches the worker), `tests/sprint4-search-check.ps1` (upload, OCR, status, search), and the browser flow at `http://localhost/` (upload, live status, search, details with OCR text, title edit, status change, delete). Failure cases were checked by stopping single containers.
+- Coverage with JaCoCo in all three Gradle projects: `./gradlew check` fails below 70% line coverage.
+- Manual end-to-end checks: `tests/sprint3-queue-check.ps1` (upload reaches the worker), `tests/sprint4-search-check.ps1` (upload, OCR, status, search), `tests/sprint5-summary-check.ps1` (upload, summary, history, needs a real key), and the browser flow at `http://localhost/` (upload, live status, search, details with OCR text and summary, title edit, status change, delete). Failure cases were checked by stopping single containers: the GenAI worker (document waits in `SUMMARIZING` and catches up), the REST server (out-of-order results), a wrong API key (`Summary failed`) and a forced 1 ms timeout in a one-off container (4 attempts, then the open circuit).
 - GitHub Actions (`.github/workflows/ci.yml`) runs all tests, the web UI build and `docker compose build` on every push to `main` and the sprint branches and on every pull request to `main`.
 
 ## 8. Lessons Learned
@@ -150,6 +220,11 @@ Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for e
 - An interface per integration made the failure cases easy to test: a mock can throw exactly the exception we want.
 - Elasticsearch is only a search index. Loading the hits from PostgreSQL avoids stale or deleted documents in the result.
 - A durable queue cannot be redeclared with new arguments, an existing broker has to drop the old queue once.
+- A second queue with the same routing key is the simplest way to give a second consumer its own copy of an event. Competing consumers on one queue would have split the events.
+- Libraries hide failures: Spring AI wraps every Gemini error in a plain `RuntimeException`, so the status code had to be searched in the cause chain, and the SDK retried on its own until we switched that off. Counting the log lines per attempt showed whether a hidden retry existed.
+- Every external call needs a defined end state. The `FAILED` result event keeps documents from waiting forever in `SUMMARIZING` when Gemini is unavailable.
+- A new enum value is not free in an existing database: Hibernate had created check constraints for the status columns, which refuse the new value until they are dropped (see README, Troubleshooting).
+- Free-tier quota is a real constraint: tests never call Gemini, and the manual checks use as few uploads as possible.
 
 ## 9. Tracked Work & References
 

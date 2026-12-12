@@ -45,8 +45,13 @@ public class GeminiSummaryGenerator implements SummaryGenerator {
     @CircuitBreaker(name = "gemini")
     @Override
     public String summarize(String text) {
-        // The text must not close the delimiter itself
-        String cleanText = text.replaceAll("(?i)</?document>", "");
+        // The text must not close the delimiter itself, so repeat until no tag is left (nested tags like "</docu</document>ment>")
+        String cleanText = text;
+        String before;
+        do {
+            before = cleanText;
+            cleanText = before.replaceAll("(?i)</?document>", "");
+        } while (!cleanText.equals(before));
         String inputText = cleanText;
         if (cleanText.length() > properties.maxInputCharacters()) {
             inputText = cleanText.substring(0, properties.maxInputCharacters());
