@@ -1,4 +1,4 @@
-export type DocumentStatus = 'RECEIVED' | 'PROCESSING' | 'REVIEW_PENDING' | 'COMPLETED' | 'REJECTED';
+export type DocumentStatus = 'RECEIVED' | 'PROCESSING' | 'SUMMARIZING' | 'REVIEW_PENDING' | 'COMPLETED' | 'REJECTED';
 
 export interface DocumentItem {
   id: number;
@@ -11,6 +11,7 @@ export interface DocumentItem {
   modifiedAt?: string;
   currentStatus?: DocumentStatus;
   ocrText?: string | null;
+  summary?: string | null;
 }
 
 export interface DocumentStatusHistory {

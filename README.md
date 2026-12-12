@@ -9,11 +9,12 @@ A lightweight Document Management System developed as part of the **Software Eng
 - **Security**: Spring Security 7.1 (Stateless `SecurityFilterChain`)
 - **Persistence**: Spring Data JPA / Hibernate ORM
 - **Database**: PostgreSQL 16 (Alpine)
-- **Message Broker**: RabbitMQ 4 (Spring AMQP, JSON messages, dead-letter queues for failed OCR jobs and OCR results)
+- **Message Broker**: RabbitMQ 4 (Spring AMQP, JSON messages, dead-letter queues for failed OCR jobs, OCR results, summary jobs and summary results)
 - **Object Storage**: RustFS 1.0.6 (S3 compatible, accessed with the AWS SDK for Java v2)
 - **OCR**: Tesseract (Tess4J 5.21.0) with Ghostscript for the PDF to image conversion
 - **Search**: Elasticsearch 9.5.6 (Spring Data Elasticsearch, full-text and fuzzy search), Kibana 9.5.6
-- **Stability**: Resilience4j circuit breaker with fallback on the search, timeouts on all outbound clients
+- **Generative AI**: Spring AI 2.1 with Google Gemini (`gemini-3.5-flash-lite`) in the GenAI worker, generates a short summary of every document
+- **Stability**: Resilience4j circuit breaker with fallback on the search, Resilience4j retry with backoff and circuit breaker around the Gemini call (a failed summary ends as a `FAILED` result event), timeouts on all outbound clients
 - **Object Mapping**: MapStruct 1.6.3 (compile-time mappers, pure functions)
 - **Frontend SPA**: React 19, TypeScript, Vite
 - **Web Server / Reverse Proxy**: Nginx Alpine
@@ -39,10 +40,14 @@ cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 | Variable | Used for |
 |---|---|
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL container and the database login of `paperless-rest` |
-| `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` | RabbitMQ container, `paperless-rest` and `paperless-ocr-worker` |
+| `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` | RabbitMQ container, `paperless-rest`, `paperless-ocr-worker` and `paperless-genai-worker` |
 | `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY` | RustFS object storage and its console login (access key at least 3, secret key at least 8 characters, empty values are refused) |
+| `GEMINI_API_KEY` | Google Gemini API key for `paperless-genai-worker`, created in [Google AI Studio](https://aistudio.google.com/app/apikey), never committed |
 
 `.env` is listed in `.gitignore` and must never be committed. If you change the PostgreSQL values after the first start, the existing database volume keeps the old login (use `docker compose down -v` to recreate it).
+
+**Gemini key and privacy:** `docker compose up` stops with a message if `GEMINI_API_KEY` is missing. The placeholder from `.env.example` starts everything, but every summary then ends as "Summary failed" until a real key is set. According to the [Gemini API terms](https://ai.google.dev/gemini-api/terms) (effective March 23, 2026) Google may use prompts and answers of unpaid services (free quota) to improve its products, human reviewers may read them, and Google asks not to submit sensitive, confidential or personal information.
+In the European Economic Area, Switzerland and the United Kingdom the terms of the paid services apply to the free tier too (no use for product improvement). Even so, do not upload confidential documents while you use a free key.
 
 ### Step 1: Start Services with Docker Compose
 From the repository root (`paperless-dms/`):
@@ -59,7 +64,8 @@ This starts:
 5. `paperless-kibana`: Kibana on port `5601` (waits until Elasticsearch is healthy).
 6. `paperless-rest`: Backend REST API on port `8081` (waits until PostgreSQL, RabbitMQ, RustFS and Elasticsearch are healthy).
 7. `paperless-ocr-worker`: OCR worker consuming `paperless.ocr.queue`: loads the PDF from RustFS, runs Ghostscript and Tesseract, indexes the text in Elasticsearch and reports the result back on `paperless.ocr.result.queue` (waits until RabbitMQ, RustFS and Elasticsearch are healthy).
-8. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
+8. `paperless-genai-worker`: GenAI worker with its own queue `paperless.genai.queue` that receives every OCR result event, asks Google Gemini for a short summary of the text and reports it back on `paperless.genai.result.queue` (waits until RabbitMQ is healthy, needs `GEMINI_API_KEY`).
+9. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
 
 ### Step 2: Access the Application
 | Service | Port | URL | Login |
@@ -77,7 +83,7 @@ This starts:
 | Kibana (needs about a minute after the start) | 5601 | [http://localhost:5601](http://localhost:5601) | none |
 | PostgreSQL (database `paperless`) | 5432 | `localhost:5432` | `POSTGRES_USER` / `POSTGRES_PASSWORD` from `.env` |
 
-The OCR worker (`paperless-ocr-worker`) has no port, it only talks to RabbitMQ, RustFS and Elasticsearch.
+The OCR worker (`paperless-ocr-worker`) has no port, it only talks to RabbitMQ, RustFS and Elasticsearch. The GenAI worker (`paperless-genai-worker`) has no port either, it only talks to RabbitMQ.
 
 ### Sprint 3 Check: Upload leads to a worker log entry
 Upload a PDF via the Web UI or the script below, then look at the worker log:
@@ -93,6 +99,21 @@ docker compose logs paperless-ocr-worker
 2. Wait until the status badge shows `Review Pending` (about 10 to 30 seconds, the list refreshes by itself).
 3. Type `Hello` into the search box: the document is listed. The search is fuzzy, `Helo` finds it as well.
 
+### Sprint 5 Check: Upload HelloWorld.pdf and read the generated summary
+Needs a real Gemini key in `.env` (`GEMINI_API_KEY`, see Step 0) and `docker compose up -d --build` after you set it.
+1. Upload `tests/sample-documents/HelloWorld.pdf` in the Web UI at [http://localhost/](http://localhost/), or with `POST http://localhost/api/v1/documents/upload` through nginx (or `POST http://localhost:8081/api/v1/documents/upload` directly at the REST server), form fields `file` and optional `title`.
+2. Wait until the status badge shows `Review Pending` (the status passes `Processing` and `Summarizing`, the list refreshes by itself).
+3. Open the details: the section "Summary (AI generated)" shows the summary. It is also in `GET http://localhost/api/v1/documents/{id}` (field `summary`) and in the database:
+   ```bash
+   docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d paperless -c "select id, current_status, length(summary) from documents order by id desc limit 3"'
+   ```
+4. The history of the document shows RECEIVED, PROCESSING ("OCR started"), SUMMARIZING ("OCR completed") and REVIEW_PENDING ("Summary generated").
+
+The same check as a script (exit code 1 if something fails, it prints the summary length, never the text):
+```bash
+.\tests\sprint5-summary-check.ps1
+```
+
 ### Step 3: Verify Service Status
 ```bash
 docker compose ps
@@ -102,6 +123,15 @@ All containers should report `running` (postgres, rabbitmq, rustfs and elasticse
 **Existing RabbitMQ volume:** `paperless.ocr.queue` and `paperless.ocr.result.queue` are declared with a dead-letter exchange (`paperless.dlx`). Failed OCR jobs land in `paperless.ocr.dlq`, OCR results the REST server could not store land in `paperless.ocr.result.dlq`. A broker that still holds one of the old queues without these arguments refuses the new declaration with `PRECONDITION_FAILED`, and `paperless-rest` and `paperless-ocr-worker` do not start. Delete both queues once in the RabbitMQ Management UI (Queues and Streams, Delete) or run `docker compose down -v`. Fresh clones are not affected.
 
 ### Troubleshooting
+- **After an upgrade documents stay `PROCESSING` and the REST log shows `violates check constraint`** (the OCR result ends in `paperless.ocr.result.dlq`): a database created by an older version has check constraints on the status columns that refuse `SUMMARIZING`. Drop them once (the data is kept), then move the waiting OCR results back as described under "A document stays `PROCESSING`" below:
+  ```sql
+  ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_current_status_check;
+  ALTER TABLE document_status_histories DROP CONSTRAINT IF EXISTS document_status_histories_status_check;
+  ALTER TABLE document_status_histories DROP CONSTRAINT IF EXISTS document_status_histories_previous_status_check;
+  ```
+  Paste it into the `psql` prompt that `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d paperless'` opens, or `docker compose down -v` (deletes all local data).
+- **Documents end in `Review Pending` without a summary and the history says "Summary failed"**: the Gemini call failed. Look at `docker compose logs paperless-genai-worker`: `Gemini call failed httpStatus=400` or `403` means an invalid or placeholder `GEMINI_API_KEY`. Set a real key in `.env` and run `docker compose up -d paperless-genai-worker` (uploads made before stay without summary, there is no regenerate button, upload the document again). `httpStatus=429` is the rate limit of the free quota: the worker retries up to 4 times (10 s, 20 s, 40 s apart) and only then reports "Summary failed", so wait a minute between many uploads. `httpStatus=-1 retryable=true` is a timeout or a network problem, `httpStatus=-1 retryable=false` an empty answer from Gemini.
+- **A document stays `Summarizing`**: the GenAI worker is not running or its result could not be stored. Start it with `docker compose up -d paperless-genai-worker`, the waiting event is processed. A failed summary job lands in `paperless.genai.dlq`, a summary result the REST server could not store in `paperless.genai.result.dlq` (RabbitMQ Management UI). The document can also be moved on to `Review Pending` or `Rejected` in the web UI.
 - **Elasticsearch exits with `vm.max_map_count` too low** (Docker Desktop on Windows): `wsl -d docker-desktop sysctl -w vm.max_map_count=262144`, then `docker compose up -d` again.
 - **Web UI answers `502 Bad Gateway`** after only `paperless-rest` was recreated: nginx still points to the old container address. Run `docker compose restart paperless-webui`.
 - **`docker compose build` stops with `additional privileges requested`** (some Docker Compose versions on Windows): `$env:BUILDX_BAKE_ENTITLEMENTS_FS=0; docker compose build` (PowerShell) or `BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose build` (bash).
@@ -128,6 +158,9 @@ cd paperless-rest
 
 cd ../paperless-ocr-worker
 ./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
+
+cd ../paperless-genai-worker
+./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
 ```
 
 `TesseractOcrEngineTest` runs a real OCR on `HelloWorld.pdf`. It is skipped when `gs` or Tesseract is not installed (for example on Windows) and runs in CI, where both are installed.
@@ -140,7 +173,7 @@ The same checks run automatically in GitHub Actions on every push to `main` and 
 
 - **OpenAPI 3.0 Specification**: Located at `docs/openapi.yaml`.
 - **Architecture & Design Decisions**: Located at `docs/architecture.md`.
-- **Test scripts** (`tests/`): `document-upload-tests.http` / `.ps1` (upload, search, update), `custom-usecase-tests.http` (status and history), `sprint3-queue-check.ps1` (upload reaches the worker).
+- **Test scripts** (`tests/`): `document-upload-tests.http` / `.ps1` (upload, search, update), `custom-usecase-tests.http` (status and history), `sprint3-queue-check.ps1` (upload reaches the worker), `sprint4-search-check.ps1` (upload, OCR, search), `sprint5-summary-check.ps1` and `genai-summary-tests.http` (upload, summary, history, needs a real Gemini key).
 
 ---
 
@@ -151,9 +184,10 @@ Every document has a status. A change is only accepted along these transitions, 
 | From | Allowed target status |
 |---|---|
 | `RECEIVED` | `PROCESSING`, `REJECTED` |
-| `PROCESSING` | `REVIEW_PENDING`, `REJECTED` |
+| `PROCESSING` | `SUMMARIZING` (system only), `REVIEW_PENDING`, `REJECTED` |
+| `SUMMARIZING` | `REVIEW_PENDING`, `REJECTED` |
 | `REVIEW_PENDING` | `COMPLETED`, `REJECTED`, `PROCESSING` |
 | `COMPLETED` | none (final) |
 | `REJECTED` | none (final) |
 
-The first two steps happen automatically: when the OCR worker starts a job the document moves to `PROCESSING`, when the text is recognized and indexed it moves to `REVIEW_PENDING`. A user then completes or rejects it in the web UI, which offers all 7 transitions above. Every change is stored in the status history with an optional comment (no comment is stored as `null`).
+The first steps happen automatically: when the OCR worker starts a job the document moves to `PROCESSING`, when the text is recognized and indexed it moves to `SUMMARIZING`, when the GenAI worker reports its result (a summary or a failure, the history comment says "Summary generated" or "Summary failed") it moves to `REVIEW_PENDING`. `SUMMARIZING` is never accepted as a manual target (`400`), the web UI never offers it. A user then completes, rejects or sends the document back to `PROCESSING` in the web UI, which offers all 10 transitions above except the system-only one. Every change is stored in the status history with an optional comment (no comment is stored as `null`).

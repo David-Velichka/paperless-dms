@@ -642,9 +642,9 @@ class DocumentServiceTest {
 
     // GIVEN ein Dokument im Status PROCESSING
     // WHEN completeOcr mit dem erkannten Text aufgerufen wird
-    // THEN wird zuerst der Text gespeichert und danach der Status auf REVIEW_PENDING gesetzt
+    // THEN wird zuerst der Text gespeichert und danach der Status auf SUMMARIZING gesetzt
     @Test
-    void completeOcr_FromProcessing_StoresTextThenChangesToReviewPending() {
+    void completeOcr_FromProcessing_StoresTextThenChangesToSummarizing() {
         DocumentModel processing = sampleModel.toBuilder().currentStatus(DocumentStatus.PROCESSING).build();
         when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(processing));
 
@@ -653,14 +653,14 @@ class DocumentServiceTest {
         ArgumentCaptor<DocumentModel> captor = ArgumentCaptor.forClass(DocumentModel.class);
         InOrder order = inOrder(documentPersistenceService, documentStatusHistoryService);
         order.verify(documentPersistenceService).save(captor.capture());
-        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.REVIEW_PENDING, "OCR completed");
+        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.SUMMARIZING, "OCR completed");
         assertEquals("Hello World", captor.getValue().getOcrText());
         verify(documentStatusHistoryService, never()).changeStatus(1L, DocumentStatus.PROCESSING, "OCR started");
     }
 
     // GIVEN ein Dokument im Status RECEIVED (STARTED-Event fehlt oder kommt später)
     // WHEN completeOcr aufgerufen wird
-    // THEN werden beide Schritte PROCESSING und REVIEW_PENDING nacheinander durchgeführt
+    // THEN werden beide Schritte PROCESSING und SUMMARIZING nacheinander durchgeführt
     @Test
     void completeOcr_FromReceived_WalksBothSteps() {
         when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(sampleModel));
@@ -669,7 +669,8 @@ class DocumentServiceTest {
 
         InOrder order = inOrder(documentStatusHistoryService);
         order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.PROCESSING, "OCR started");
-        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.REVIEW_PENDING, "OCR completed");
+        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.SUMMARIZING, "OCR completed");
+        verifyNoMoreInteractions(documentStatusHistoryService);
     }
 
     // GIVEN ein bereits abgelehntes Dokument (REJECTED)
@@ -699,6 +700,128 @@ class DocumentServiceTest {
         assertDoesNotThrow(() -> documentService.completeOcr(99L, "Hello World"));
 
         verify(documentPersistenceService, never()).save(any());
+        verifyNoInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein Dokument, das schon im Status REVIEW_PENDING ist (Summary war schneller als das OCR-Ergebnis)
+    // WHEN completeOcr aufgerufen wird
+    // THEN wird der Text gespeichert und der Status bleibt unverändert
+    @Test
+    void completeOcr_ForReviewPendingDocument_StoresTextAndKeepsStatus() {
+        DocumentModel reviewPending = sampleModel.toBuilder().currentStatus(DocumentStatus.REVIEW_PENDING).build();
+        when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(reviewPending));
+
+        documentService.completeOcr(1L, "Hello World");
+
+        verify(documentPersistenceService).save(any());
+        verifyNoInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein Dokument im Status SUMMARIZING
+    // WHEN completeSummary mit der Zusammenfassung aufgerufen wird
+    // THEN wird zuerst die Zusammenfassung gespeichert und danach der Status auf REVIEW_PENDING gesetzt
+    @Test
+    void completeSummary_FromSummarizing_StoresSummaryThenChangesToReviewPending() {
+        DocumentModel summarizing = sampleModel.toBuilder().currentStatus(DocumentStatus.SUMMARIZING).build();
+        when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(summarizing));
+
+        documentService.completeSummary(1L, "A short summary");
+
+        ArgumentCaptor<DocumentModel> captor = ArgumentCaptor.forClass(DocumentModel.class);
+        InOrder order = inOrder(documentPersistenceService, documentStatusHistoryService);
+        order.verify(documentPersistenceService).save(captor.capture());
+        order.verify(documentStatusHistoryService)
+                .changeStatus(1L, DocumentStatus.REVIEW_PENDING, "Summary generated");
+        assertEquals("A short summary", captor.getValue().getSummary());
+        verifyNoMoreInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein Dokument im Status PROCESSING (OCR-Ergebnis fehlt oder kommt später)
+    // WHEN completeSummary aufgerufen wird
+    // THEN werden SUMMARIZING und REVIEW_PENDING nacheinander durchgeführt
+    @Test
+    void completeSummary_FromProcessing_WalksMissingSteps() {
+        DocumentModel processing = sampleModel.toBuilder().currentStatus(DocumentStatus.PROCESSING).build();
+        when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(processing));
+
+        documentService.completeSummary(1L, "A short summary");
+
+        InOrder order = inOrder(documentStatusHistoryService);
+        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.SUMMARIZING, "OCR completed");
+        order.verify(documentStatusHistoryService)
+                .changeStatus(1L, DocumentStatus.REVIEW_PENDING, "Summary generated");
+        verifyNoMoreInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein Dokument im Status RECEIVED (beide Ereignisse davor fehlen)
+    // WHEN completeSummary aufgerufen wird
+    // THEN werden alle fehlenden Schritte in fester Reihenfolge durchgeführt
+    @Test
+    void completeSummary_FromReceived_WalksAllMissingSteps() {
+        when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(sampleModel));
+
+        documentService.completeSummary(1L, "A short summary");
+
+        InOrder order = inOrder(documentStatusHistoryService);
+        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.PROCESSING, "OCR started");
+        order.verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.SUMMARIZING, "OCR completed");
+        order.verify(documentStatusHistoryService)
+                .changeStatus(1L, DocumentStatus.REVIEW_PENDING, "Summary generated");
+        verifyNoMoreInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein abgelehntes oder abgeschlossenes Dokument
+    // WHEN completeSummary aufgerufen wird
+    // THEN wird die Zusammenfassung gespeichert und der Status bleibt unverändert
+    @Test
+    void completeSummary_ForRejectedOrCompletedDocument_StoresSummaryAndKeepsStatus() {
+        for (DocumentStatus finalStatus : List.of(DocumentStatus.REJECTED, DocumentStatus.COMPLETED)) {
+            DocumentModel finished = sampleModel.toBuilder().currentStatus(finalStatus).build();
+            when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(finished));
+
+            documentService.completeSummary(1L, "A short summary");
+        }
+
+        verify(documentPersistenceService, times(2)).save(any());
+        verifyNoInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein Dokument, das inzwischen gelöscht wurde
+    // WHEN completeSummary aufgerufen wird
+    // THEN wird das Ergebnis ohne Exception ignoriert und nichts gespeichert
+    @Test
+    void completeSummary_WhenDocumentMissing_IgnoresResult() {
+        when(documentPersistenceService.findById(99L)).thenReturn(Optional.empty());
+
+        assertDoesNotThrow(() -> documentService.completeSummary(99L, "A short summary"));
+
+        verify(documentPersistenceService, never()).save(any());
+        verifyNoInteractions(documentStatusHistoryService);
+    }
+
+    // GIVEN ein Dokument im Status SUMMARIZING
+    // WHEN markSummaryFailed aufgerufen wird
+    // THEN wechselt der Status auf REVIEW_PENDING mit "Summary failed" und es wird nichts gespeichert
+    @Test
+    void markSummaryFailed_FromSummarizing_ChangesToReviewPendingWithoutSaving() {
+        DocumentModel summarizing = sampleModel.toBuilder().currentStatus(DocumentStatus.SUMMARIZING).build();
+        when(documentPersistenceService.findById(1L)).thenReturn(Optional.of(summarizing));
+
+        documentService.markSummaryFailed(1L);
+
+        verify(documentStatusHistoryService).changeStatus(1L, DocumentStatus.REVIEW_PENDING, "Summary failed");
+        verify(documentPersistenceService, never()).save(any());
+    }
+
+    // GIVEN ein Dokument, das inzwischen gelöscht wurde
+    // WHEN markSummaryFailed aufgerufen wird
+    // THEN wird das Ergebnis ohne Exception ignoriert
+    @Test
+    void markSummaryFailed_WhenDocumentMissing_IgnoresResult() {
+        when(documentPersistenceService.findById(99L)).thenReturn(Optional.empty());
+
+        assertDoesNotThrow(() -> documentService.markSummaryFailed(99L));
+
         verifyNoInteractions(documentStatusHistoryService);
     }
 }

@@ -65,6 +65,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           <option value="ALL">All Statuses</option>
           <option value="RECEIVED">Received</option>
           <option value="PROCESSING">Processing</option>
+          <option value="SUMMARIZING">Summarizing</option>
           <option value="REVIEW_PENDING">Review Pending</option>
           <option value="COMPLETED">Completed</option>
           <option value="REJECTED">Rejected</option>

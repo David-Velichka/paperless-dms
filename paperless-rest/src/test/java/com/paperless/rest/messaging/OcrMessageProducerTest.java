@@ -26,7 +26,9 @@ class OcrMessageProducerTest {
 
     private static final RabbitMqProperties PROPERTIES =
             new RabbitMqProperties("test.exchange", "test.queue", "test.routing", "test.result.queue", "test.result",
-                    "test.dlx", "test.dlq", "test.dead", "test.result.dlq", "test.result.dead");
+                    "test.dlx", "test.dlq", "test.dead", "test.result.dlq", "test.result.dead",
+                    "test.genai.queue", "test.genai.dlq", "test.genai.dead",
+                    "test.genai.result.queue", "test.genai.result", "test.genai.result.dlq", "test.genai.result.dead");
 
     @Mock
     private RabbitTemplate rabbitTemplate;

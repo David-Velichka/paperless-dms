@@ -24,6 +24,8 @@
     --status-received-text: #bfdbfe;
     --status-processing-bg: #78350f;
     --status-processing-text: #fde68a;
+    --status-summarizing-bg: #4c1d95;
+    --status-summarizing-text: #ddd6fe;
     --status-review-bg: #581c87;
     --status-review-text: #e9d5ff;
     --status-completed-bg: #064e3b;
@@ -413,6 +415,12 @@ body {
     background-color: var(--status-processing-bg);
     color: var(--status-processing-text);
     border-color: #d97706;
+}
+
+.badge-SUMMARIZING {
+    background-color: var(--status-summarizing-bg);
+    color: var(--status-summarizing-text);
+    border-color: #6d28d9;
 }
 
 .badge-REVIEW_PENDING {

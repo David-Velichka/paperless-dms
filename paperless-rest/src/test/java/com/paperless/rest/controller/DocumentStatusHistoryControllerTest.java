@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -143,6 +144,25 @@ class DocumentStatusHistoryControllerTest {
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.type").value("urn:paperless:problem:validation-error"))
                 .andExpect(jsonPath("$.invalidParams.status").exists());
+    }
+
+    // GIVEN eine Statusänderungsanforderung mit dem Zielstatus SUMMARIZING
+    // WHEN POST /api/v1/documents/{id}/status aufgerufen wird
+    // THEN liefert der Controller 400 Bad Request, weil nur das System diesen Status setzt
+    @Test
+    void changeDocumentStatus_WithSummarizingTarget_ReturnsBadRequest() throws Exception {
+        DocumentStatusChangeRequestDto request = DocumentStatusChangeRequestDto.builder()
+                .status(DocumentStatus.SUMMARIZING)
+                .build();
+
+        mockMvc.perform(post("/api/v1/documents/10/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Validation Failed"))
+                .andExpect(jsonPath("$.invalidParams.statusAllowedForManualChange").exists());
+
+        verifyNoInteractions(documentStatusHistoryService);
     }
 
     // GIVEN eine unzulässige Status-Transition in der Geschäftslogik

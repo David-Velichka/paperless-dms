@@ -18,4 +18,6 @@ public interface DocumentService {
     DocumentModel uploadDocument(DocumentModel documentModel, byte[] content);
     void markOcrStarted(Long id);
     void completeOcr(Long id, String ocrText);
+    void completeSummary(Long id, String summary);
+    void markSummaryFailed(Long id);
 }

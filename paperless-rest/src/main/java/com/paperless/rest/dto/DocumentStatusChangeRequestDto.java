@@ -1,6 +1,8 @@
 package com.paperless.rest.dto;
 
 import com.paperless.rest.service.model.DocumentStatus;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -24,4 +26,11 @@ public class DocumentStatusChangeRequestDto {
 
     @Size(max = 500, message = "Comment must not exceed 500 characters")
     private String comment;
+
+    // SUMMARIZING is only set by the system, a null status is reported by @NotNull
+    @JsonIgnore
+    @AssertTrue(message = "SUMMARIZING is set by the system only")
+    public boolean isStatusAllowedForManualChange() {
+        return status != DocumentStatus.SUMMARIZING;
+    }
 }

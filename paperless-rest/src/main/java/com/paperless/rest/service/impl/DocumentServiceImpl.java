@@ -216,6 +216,7 @@ public class DocumentServiceImpl implements DocumentService {
 
     // The text is stored first: changeStatus loads and saves the document itself,
     // saving the model loaded here after it would fail with an optimistic lock conflict.
+    // The document waits in SUMMARIZING until the summary result arrives.
     @Override
     @Transactional
     public void completeOcr(Long id, String ocrText) {
@@ -227,16 +228,60 @@ public class DocumentServiceImpl implements DocumentService {
         documentPersistenceService.save(document.get().toBuilder().ocrText(ocrText).build());
         log.info("OCR text stored documentId={} textLength={}", id, ocrText == null ? 0 : ocrText.length());
 
-        DocumentStatus status = document.get().getCurrentStatus();
-        if (status == DocumentStatus.RECEIVED) {
-            // The STARTED event was missed or arrives later, so both steps are done here
-            documentStatusHistoryService.changeStatus(id, DocumentStatus.PROCESSING, "OCR started");
-            status = DocumentStatus.PROCESSING;
+        walkStatus(id, document.get().getCurrentStatus(), DocumentStatus.SUMMARIZING, "OCR completed");
+    }
+
+    // The summary is stored first, like the OCR text. A concurrent save of the same document by completeOcr
+    // fails with an optimistic lock exception, the listener retry then reloads the document and walks again.
+    @Override
+    @Transactional
+    public void completeSummary(Long id, String summary) {
+        Optional<DocumentModel> document = documentPersistenceService.findById(id);
+        if (document.isEmpty()) {
+            log.warn("Ignored summary for a missing document documentId={}", id);
+            return;
         }
-        if (status == DocumentStatus.PROCESSING) {
-            documentStatusHistoryService.changeStatus(id, DocumentStatus.REVIEW_PENDING, "OCR completed");
-        } else {
-            log.info("Status kept after OCR documentId={} status={}", id, status);
+        documentPersistenceService.save(document.get().toBuilder().summary(summary).build());
+        log.info("Summary stored documentId={} summaryLength={}", id, summary == null ? 0 : summary.length());
+
+        walkStatus(id, document.get().getCurrentStatus(), DocumentStatus.REVIEW_PENDING, "Summary generated");
+    }
+
+    // No summary is stored, the document still leaves SUMMARIZING
+    @Override
+    @Transactional
+    public void markSummaryFailed(Long id) {
+        Optional<DocumentModel> document = documentPersistenceService.findById(id);
+        if (document.isEmpty()) {
+            log.warn("Ignored summary failure for a missing document documentId={}", id);
+            return;
+        }
+        log.warn("Summary failed documentId={}", id);
+
+        walkStatus(id, document.get().getCurrentStatus(), DocumentStatus.REVIEW_PENDING, "Summary failed");
+    }
+
+    // Walks the automatic order RECEIVED, PROCESSING, SUMMARIZING, REVIEW_PENDING from the current status up to the
+    // target, so a missed or late event does not leave a gap in the history. Any other status or a status at or
+    // beyond the target is kept. Statuses are checked before changeStatus: an exception from it would roll back
+    // the transaction and the stored text or summary with it.
+    private void walkStatus(Long id, DocumentStatus current, DocumentStatus target, String finalComment) {
+        List<DocumentStatus> order = List.of(DocumentStatus.RECEIVED, DocumentStatus.PROCESSING,
+                DocumentStatus.SUMMARIZING, DocumentStatus.REVIEW_PENDING);
+        int position = order.indexOf(current);
+        int targetPosition = order.indexOf(target);
+        if (position < 0 || position >= targetPosition) {
+            log.info("Status kept documentId={} status={}", id, current);
+            return;
+        }
+        for (int i = position + 1; i <= targetPosition; i++) {
+            DocumentStatus next = order.get(i);
+            String comment = switch (next) {
+                case PROCESSING -> "OCR started";
+                case SUMMARIZING -> "OCR completed";
+                default -> finalComment;
+            };
+            documentStatusHistoryService.changeStatus(id, next, comment);
         }
     }
 

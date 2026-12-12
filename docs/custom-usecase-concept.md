@@ -9,7 +9,7 @@
 ## 2. Entity Definitions (1:n Relation)
 
 ### A. Document Entity
-- `currentStatus`: Current lifecycle state of the document (`RECEIVED`, `PROCESSING`, `REVIEW_PENDING`, `COMPLETED`, `REJECTED`).
+- `currentStatus`: Current lifecycle state of the document (`RECEIVED`, `PROCESSING`, `SUMMARIZING`, `REVIEW_PENDING`, `COMPLETED`, `REJECTED`).
 
 ### B. DocumentStatusHistory Entity
 - `id`: Long (PK, auto-increment)
@@ -73,15 +73,19 @@
 
 2. **Step 2: Processing (OCR / Inspection)**
    - `paperless-ocr-worker` receives the OCR job from the queue, runs Ghostscript and Tesseract and reports `STARTED` and `COMPLETED` back, which moves the status automatically.
-   - Status transitions to `PROCESSING`.
+   - Status transitions to `PROCESSING` (comment "OCR started").
    - History entry recorded.
 
-3. **Step 3: Verification (Review Pending)**
-   - Text extracted / processing finished.
-   - Status updated to `REVIEW_PENDING`.
+3. **Step 3: Summary (Summarizing)**
+   - Text extracted: status transitions to `SUMMARIZING` (comment "OCR completed"). The GenAI worker summarizes the text.
+   - `SUMMARIZING` is set by the system only, a manual request for it is refused.
    - History entry recorded.
 
-4. **Step 4: Final Decision (Approval / Rejection)**
+4. **Step 4: Verification (Review Pending)**
+   - The summary result arrived: status updated to `REVIEW_PENDING` (comment "Summary generated", or "Summary failed" without a summary).
+   - History entry recorded.
+
+5. **Step 5: Final Decision (Approval / Rejection)**
    - Reviewer / User inspects document via WebUI.
    - Action: Approve -> status becomes `COMPLETED`.
    - Action: Reject -> status becomes `REJECTED` with optional comment.

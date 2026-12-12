@@ -1,0 +1,35 @@
+### Paperless DMS - REST API Tests (Sprint 5: AI generated summary)
+### Needs a real GEMINI_API_KEY in .env. The summary appears after the OCR, wait until the status is REVIEW_PENDING.
+@baseUrl = http://localhost:8081/api/v1
+
+### 1. Upload a document (status RECEIVED, then PROCESSING, SUMMARIZING and REVIEW_PENDING by itself)
+POST {{baseUrl}}/documents/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="title"
+
+Summary Test
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="HelloWorld.pdf"
+Content-Type: application/pdf
+
+< ./sample-documents/HelloWorld.pdf
+--WebAppBoundary--
+
+### 2. Retrieve the document (replace 1 with the id of the upload: currentStatus REVIEW_PENDING, summary and ocrText filled)
+GET {{baseUrl}}/documents/1
+Accept: application/json
+
+### 3. Retrieve the status history (RECEIVED, PROCESSING "OCR started", SUMMARIZING "OCR completed", REVIEW_PENDING "Summary generated")
+GET {{baseUrl}}/documents/1/history
+Accept: application/json
+
+### 4. Set SUMMARIZING manually (should return 400 Bad Request, only the system sets this status)
+POST {{baseUrl}}/documents/1/status
+Content-Type: application/json
+
+{
+  "status": "SUMMARIZING",
+  "comment": "Manual change must be refused"
+}

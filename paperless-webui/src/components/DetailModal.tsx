@@ -289,6 +289,46 @@ export const DetailModal: React.FC<DetailModalProps> = ({
             </button>
           </div>
 
+          {/* AI generated summary (read-only) */}
+          <div id="summary-container" style={{ marginBottom: '1.5rem' }}>
+            <h3
+              style={{
+                fontSize: '0.9375rem',
+                fontWeight: 600,
+                marginBottom: '0.5rem',
+                color: 'var(--text-primary)'
+              }}
+            >
+              Summary (AI generated)
+            </h3>
+            {document.summary ? (
+              <div
+                id="detail-summary"
+                style={{
+                  whiteSpace: 'pre-wrap',
+                  maxHeight: '200px',
+                  overflow: 'auto',
+                  fontSize: '0.8125rem',
+                  background: 'rgba(255, 255, 255, 0.02)',
+                  padding: '0.75rem',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              >
+                {document.summary}
+              </div>
+            ) : (
+              <div
+                id="detail-summary-hint"
+                style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}
+              >
+                {docStatus === 'RECEIVED' || docStatus === 'PROCESSING' || docStatus === 'SUMMARIZING'
+                  ? 'The summary is generated after text recognition.'
+                  : 'No summary available.'}
+              </div>
+            )}
+          </div>
+
           {/* Recognized text from the OCR worker (read-only) */}
           <div id="ocr-text-container" style={{ marginBottom: '1.5rem' }}>
             <h3

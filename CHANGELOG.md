@@ -4,6 +4,29 @@ All notable changes to the Paperless Document Management System will be document
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-11
+### Added
+- New `paperless-genai-worker` (Spring Boot, Spring AI, Google Gemini). It consumes every OCR result event from its own queue `paperless.genai.queue`, sends the recognized text to Gemini (`gemini-3.5-flash-lite`) and publishes a `SummaryResultMessage` (`COMPLETED` with the summary or `FAILED`) on `paperless.genai.result.queue`.
+- `paperless-genai-worker` container in `docker-compose.yml` on its own network `genai` (only the worker and RabbitMQ, internet access for Gemini), `cap_drop: ALL`, `no-new-privileges`. `GEMINI_API_KEY` in `.env` (`.env.example` holds a placeholder, compose stops if the variable is missing).
+- The REST server consumes the summary results (`SummaryResultListener`) and stores the summary in PostgreSQL. It also declares the GenAI queue, so an OCR result event waits there even if the worker never ran.
+- New document status `SUMMARIZING` between `PROCESSING` and `REVIEW_PENDING`. History comments: "OCR completed", "Summary generated" or "Summary failed". `SUMMARIZING` is set by the system only, a manual change to it returns `400`.
+- Dead-letter queues `paperless.genai.dlq` for failed summary jobs and `paperless.genai.result.dlq` for summary results the REST server could not store.
+- Stability patterns around the Gemini call: HTTP timeout (60 s), Resilience4j retry with exponential backoff (4 attempts, 10 s, 20 s, 40 s), Resilience4j circuit breaker, a `FAILED` result as fallback. A rate limit (429) is retried but does not open the circuit, a bad request or invalid key (other 4xx) is not retried.
+- Prompt with a delimiter against prompt injection, the text is cut to 30000 characters and the summary to 2000 characters.
+- Web UI: section "Summary (AI generated)" in the details, status `Summarizing` (badge, filter, counted as Processing), live refresh while a summary is generated.
+- Unit tests for the worker (mocked `ChatModel`, Resilience4j context test) with a 70% line coverage gate, CI job `paperless-genai-worker`.
+- `tests/sprint5-summary-check.ps1` and `tests/genai-summary-tests.http`.
+
+### Changed
+- `completeOcr` moves the document to `SUMMARIZING` instead of `REVIEW_PENDING`. The automatic steps share one helper that walks the missing statuses in order.
+- The web UI offers exactly the transitions the API accepts for a manual change (all 10 transitions except the system-only `PROCESSING` -> `SUMMARIZING`, so `SUMMARIZING` is never offered as a target). The upload message mentions the summary.
+- `tests/sprint4-search-check.ps1` accepts `SUMMARIZING` or `REVIEW_PENDING` (the search needs only the OCR text).
+- `docs/architecture.md`: GenAI worker, full pipeline sequence, messaging table, failure cases of the summary, stability patterns, testing strategy and lessons learned.
+- Version 0.5.0 in all Gradle projects, `openapi.yaml`, Swagger UI info and the web UI.
+
+### Fixed
+- The retry recoverer no longer prints rejected messages in the logs of the REST server and both workers (OCR result messages contain the document text).
+
 ## [0.4.0] - 2026-11-24
 ### Added
 - RustFS (S3 compatible object storage), Elasticsearch and Kibana containers in `docker-compose.yml`, RustFS keys in `.env`.

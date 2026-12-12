@@ -8,7 +8,8 @@ interface StatsGridProps {
 
 export const StatsGrid: React.FC<StatsGridProps> = ({ documents }) => {
   const total = documents.length;
-  const processing = documents.filter(d => getDocStatus(d) === 'PROCESSING').length;
+  // The tile also counts documents that wait for their summary
+  const processing = documents.filter(d => ['PROCESSING', 'SUMMARIZING'].includes(getDocStatus(d))).length;
   const review = documents.filter(d => getDocStatus(d) === 'REVIEW_PENDING').length;
   const completed = documents.filter(d => getDocStatus(d) === 'COMPLETED').length;
 

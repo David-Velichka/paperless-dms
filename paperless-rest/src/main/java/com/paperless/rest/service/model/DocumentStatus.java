@@ -6,6 +6,7 @@ package com.paperless.rest.service.model;
 public enum DocumentStatus {
     RECEIVED,
     PROCESSING,
+    SUMMARIZING,
     REVIEW_PENDING,
     COMPLETED,
     REJECTED;
@@ -16,7 +17,8 @@ public enum DocumentStatus {
         }
         return switch (this) {
             case RECEIVED -> target == PROCESSING || target == REJECTED;
-            case PROCESSING -> target == REVIEW_PENDING || target == REJECTED;
+            case PROCESSING -> target == SUMMARIZING || target == REVIEW_PENDING || target == REJECTED;
+            case SUMMARIZING -> target == REVIEW_PENDING || target == REJECTED;
             case REVIEW_PENDING -> target == COMPLETED || target == REJECTED || target == PROCESSING;
             case COMPLETED, REJECTED -> false;
         };

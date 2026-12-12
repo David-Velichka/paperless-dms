@@ -30,6 +30,7 @@ services:
     networks:
       - default
       - ocr-internal
+      - genai
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -152,6 +153,27 @@ services:
       elasticsearch:
         condition: service_healthy
 
+  paperless-genai-worker:
+    build:
+      context: ./paperless-genai-worker
+      dockerfile: Dockerfile
+    container_name: paperless-genai-worker
+    restart: unless-stopped
+    networks:
+      - genai
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
   paperless-webui:
     build:
       context: ./paperless-webui
@@ -168,6 +190,8 @@ networks:
   # No gateway: containers only on this network cannot reach the internet or the host
   ocr-internal:
     internal: true
+  # Only the GenAI worker and the broker, internet access for Gemini
+  genai:
 
 volumes:
   postgres_data:

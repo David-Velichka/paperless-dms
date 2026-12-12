@@ -1,0 +1,73 @@
+spring:
+  application:
+    name: paperless-genai-worker
+
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME}
+    password: ${SPRING_RABBITMQ_PASSWORD}
+    # On an unexpected error retry 3 times (1s, 2s, 4s), then reject without requeue into the dead-letter queue
+    listener:
+      simple:
+        retry:
+          enabled: true
+          max-retries: 3
+          initial-interval: 1s
+          multiplier: 2
+
+  ai:
+    google:
+      genai:
+        chat:
+          model: gemini-3.5-flash-lite
+          temperature: 0.2
+
+paperless:
+  genai:
+    api-key: ${GEMINI_API_KEY}
+    timeout: 60s
+    max-input-characters: 30000
+  rabbitmq:
+    exchange: paperless.document.exchange
+    ocr-result-routing-key: document.ocr.result
+    genai-queue: paperless.genai.queue
+    genai-result-queue: paperless.genai.result.queue
+    genai-result-routing-key: document.genai.result
+    dead-letter-exchange: paperless.dlx
+    genai-dead-letter-queue: paperless.genai.dlq
+    genai-dead-letter-routing-key: document.genai.dead
+    genai-result-dead-letter-queue: paperless.genai.result.dlq
+    genai-result-dead-letter-routing-key: document.genai.result.dead
+
+resilience4j:
+  # Up to 4 attempts with waits of 10s, 20s and 40s, only for outages and rate limits (not for bad requests)
+  retry:
+    instances:
+      gemini:
+        max-attempts: 4
+        wait-duration: 10s
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - com.paperless.genai.exception.GenAiUnavailableException
+  # Opens when 50% of the last 10 calls failed (at least 5 calls), then rejects calls for 30s without asking Gemini.
+  # Rate limits and bad requests do not count as failures.
+  circuitbreaker:
+    instances:
+      gemini:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        record-exceptions:
+          - com.paperless.genai.exception.GenAiUnavailableException
+        ignore-exceptions:
+          - com.paperless.genai.exception.GenAiRateLimitException
+          - com.paperless.genai.exception.GenAiRequestException
+
+logging:
+  level:
+    com.paperless.genai: INFO
+    # The default WARN of the failed-message recoverer prints the message body (document text)
+    org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer: ERROR
