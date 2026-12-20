@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: paperless-batch-service
+
+paperless:
+  batch:
+    # Spring cron with seconds: daily at 01:00 in the zone below
+    cron: "0 0 1 * * *"
+    zone: Europe/Vienna
+    input-dir: /data/input
+    archive-dir: /data/archive
+    file-pattern: "access-log-*.xml"
+    chunk-size: 100
+
+logging:
+  level:
+    com.paperless.batch: INFO

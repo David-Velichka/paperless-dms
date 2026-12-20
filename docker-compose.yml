@@ -9,6 +9,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "5432:5432"
+    networks:
+      - default
+      - batch
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -174,6 +177,26 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  paperless-batch-service:
+    build:
+      context: ./paperless-batch-service
+      dockerfile: Dockerfile
+    container_name: paperless-batch-service
+    restart: unless-stopped
+    networks:
+      - batch
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PAPERLESS_BATCH_CRON: ${BATCH_CRON:-0 0 1 * * *}
+    volumes:
+      - batch_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   paperless-webui:
     build:
       context: ./paperless-webui
@@ -192,9 +215,13 @@ networks:
     internal: true
   # Only the GenAI worker and the broker, internet access for Gemini
   genai:
+  # Only the batch service and PostgreSQL, no internet access
+  batch:
+    internal: true
 
 volumes:
   postgres_data:
   rabbitmq_data:
   rustfs_data:
   elasticsearch_data:
+  batch_data:

@@ -65,7 +65,8 @@ This starts:
 6. `paperless-rest`: Backend REST API on port `8081` (waits until PostgreSQL, RabbitMQ, RustFS and Elasticsearch are healthy).
 7. `paperless-ocr-worker`: OCR worker consuming `paperless.ocr.queue`: loads the PDF from RustFS, runs Ghostscript and Tesseract, indexes the text in Elasticsearch and reports the result back on `paperless.ocr.result.queue` (waits until RabbitMQ, RustFS and Elasticsearch are healthy).
 8. `paperless-genai-worker`: GenAI worker with its own queue `paperless.genai.queue` that receives every OCR result event, asks Google Gemini for a short summary of the text and reports it back on `paperless.genai.result.queue` (waits until RabbitMQ is healthy, needs `GEMINI_API_KEY`).
-9. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
+9. `paperless-batch-service`: Batch service that lists the access log files (`access-log-*.xml`) in its input folder `/data/input` on schedule (default daily at 01:00 Vienna time). It has no port and only talks to PostgreSQL (waits until PostgreSQL is healthy).
+10. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
 
 ### Step 2: Access the Application
 | Service | Port | URL | Login |
@@ -83,7 +84,20 @@ This starts:
 | Kibana (needs about a minute after the start) | 5601 | [http://localhost:5601](http://localhost:5601) | none |
 | PostgreSQL (database `paperless`) | 5432 | `localhost:5432` | `POSTGRES_USER` / `POSTGRES_PASSWORD` from `.env` |
 
-The OCR worker (`paperless-ocr-worker`) has no port, it only talks to RabbitMQ, RustFS and Elasticsearch. The GenAI worker (`paperless-genai-worker`) has no port either, it only talks to RabbitMQ.
+The OCR worker (`paperless-ocr-worker`) has no port, it only talks to RabbitMQ, RustFS and Elasticsearch. The GenAI worker (`paperless-genai-worker`) has no port either, it only talks to RabbitMQ. The batch service (`paperless-batch-service`) has no port either, it only talks to PostgreSQL.
+
+**Batch service configuration** (`paperless.batch`, set as environment variables of the container; the schedule can also be set with `BATCH_CRON` in `.env`):
+
+| Property | Environment variable | Default |
+|---|---|---|
+| `paperless.batch.cron` | `PAPERLESS_BATCH_CRON` | `0 0 1 * * *` (Spring cron with seconds: daily at 01:00) |
+| `paperless.batch.zone` | `PAPERLESS_BATCH_ZONE` | `Europe/Vienna` |
+| `paperless.batch.input-dir` | `PAPERLESS_BATCH_INPUTDIR` | `/data/input` |
+| `paperless.batch.archive-dir` | `PAPERLESS_BATCH_ARCHIVEDIR` | `/data/archive` |
+| `paperless.batch.file-pattern` | `PAPERLESS_BATCH_FILEPATTERN` | `access-log-*.xml` |
+| `paperless.batch.chunk-size` | `PAPERLESS_BATCH_CHUNKSIZE` | `100` |
+
+A changed schedule needs `docker compose up -d paperless-batch-service` to take effect.
 
 ### Sprint 3 Check: Upload leads to a worker log entry
 Upload a PDF via the Web UI or the script below, then look at the worker log:
@@ -194,6 +208,9 @@ cd ../paperless-ocr-worker
 ./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
 
 cd ../paperless-genai-worker
+./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
+
+cd ../paperless-batch-service
 ./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
 ```
 
