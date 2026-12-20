@@ -114,6 +114,37 @@ The same check as a script (exit code 1 if something fails, it prints the summar
 .\tests\sprint5-summary-check.ps1
 ```
 
+### Sprint 6 Check: End-to-end integration test
+One test (`tests/integration`) runs the whole document story against the running stack, through nginx. It needs no Gemini key: the override file `docker-compose.integration.yml` replaces Gemini with a WireMock stub that answers every summary request with a fixed text.
+
+Prerequisites: Docker running, port 80 free, any JDK 17 or newer on the `PATH` (Gradle itself needs it, the build then downloads JDK 25 for the test).
+
+1. Create `.env` if not done (Step 0, the placeholder Gemini key is enough).
+2. Start the stack with both compose files:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.integration.yml up -d --build
+   ```
+3. Run the test from its own folder (Gradle must run there): `cd tests/integration`, then `./gradlew test` (Windows: `.\gradlew.bat test`).
+
+The test uploads `HelloWorld.pdf` with a unique title ("Integration test ...") and checks:
+- the upload returns `RECEIVED` and the status walks to `REVIEW_PENDING`,
+- the OCR text contains "Hello World" and a summary is stored,
+- the history is complete (`RECEIVED`, `PROCESSING`, `SUMMARIZING`, `REVIEW_PENDING` with their comments),
+- the search finds the document for `Hello` and for the fuzzy `Helo`,
+- a manual transition to `COMPLETED` works,
+- after the delete the document answers 404 and the search no longer finds it.
+
+Expected result: `BUILD SUCCESSFUL` and 1 test passed. The report is in `tests/integration/build/reports/tests/test/index.html`. The test only touches its own document and removes it at the end, even if it fails. The task always runs again (it is never `UP-TO-DATE`). Another URL: `./gradlew test -Ppaperless.baseUrl=http://host:port`.
+
+Which command when:
+
+| Goal | Command |
+|---|---|
+| Normal use (real Gemini) | `docker compose up -d` |
+| Test setup (summaries come from the stub, not from Gemini) | `docker compose -f docker-compose.yml -f docker-compose.integration.yml up -d --build` |
+| Back to normal | `docker compose up -d --remove-orphans` |
+| Stop after the test setup | `docker compose down --remove-orphans` |
+
 ### Step 3: Verify Service Status
 ```bash
 docker compose ps
@@ -132,6 +163,9 @@ All containers should report `running` (postgres, rabbitmq, rustfs and elasticse
   Paste it into the `psql` prompt that `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d paperless'` opens, or `docker compose down -v` (deletes all local data).
 - **Documents end in `Review Pending` without a summary and the history says "Summary failed"**: the Gemini call failed. Look at `docker compose logs paperless-genai-worker`: `Gemini call failed httpStatus=400` or `403` means an invalid or placeholder `GEMINI_API_KEY`. Set a real key in `.env` and run `docker compose up -d paperless-genai-worker` (uploads made before stay without summary, there is no regenerate button, upload the document again). `httpStatus=429` is the rate limit of the free quota: the worker retries up to 4 times (10 s, 20 s, 40 s apart) and only then reports "Summary failed", so wait a minute between many uploads. `httpStatus=-1 retryable=true` is a timeout or a network problem, `httpStatus=-1 retryable=false` an empty answer from Gemini.
 - **A document stays `Summarizing`**: the GenAI worker is not running or its result could not be stored. Start it with `docker compose up -d paperless-genai-worker`, the waiting event is processed. A failed summary job lands in `paperless.genai.dlq`, a summary result the REST server could not store in `paperless.genai.result.dlq` (RabbitMQ Management UI). The document can also be moved on to `Review Pending` or `Rejected` in the web UI.
+- **The integration test fails with "no summary"**: the stack runs without the stub and the Gemini call failed (placeholder key). Start it with both compose files as in the Sprint 6 Check, or set a real `GEMINI_API_KEY`. If the stack was started with both files, look at `docker compose logs paperless-genai-worker paperless-wiremock`.
+- **`./gradlew test` in `tests/integration` says `JAVA_HOME is not set` or no `java` found**: install any JDK 17 or newer and put it on the `PATH` (or set `JAVA_HOME`). Gradle needs it to start, the build downloads JDK 25 itself.
+- **The stack does not start because port 80 is busy** (the web UI container binds port 80): stop the program that uses it (often another web server or a local nginx) and run the `docker compose up` command again.
 - **Elasticsearch exits with `vm.max_map_count` too low** (Docker Desktop on Windows): `wsl -d docker-desktop sysctl -w vm.max_map_count=262144`, then `docker compose up -d` again.
 - **Web UI answers `502 Bad Gateway`** after only `paperless-rest` was recreated: nginx still points to the old container address. Run `docker compose restart paperless-webui`.
 - **`docker compose build` stops with `additional privileges requested`** (some Docker Compose versions on Windows): `$env:BUILDX_BAKE_ENTITLEMENTS_FS=0; docker compose build` (PowerShell) or `BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose build` (bash).
@@ -165,6 +199,8 @@ cd ../paperless-genai-worker
 
 `TesseractOcrEngineTest` runs a real OCR on `HelloWorld.pdf`. It is skipped when `gs` or Tesseract is not installed (for example on Windows) and runs in CI, where both are installed.
 
+The end-to-end integration test against the running stack is described in the "Sprint 6 Check: End-to-end integration test" above.
+
 The same checks run automatically in GitHub Actions on every push to `main` and the sprint branches and on every pull request to `main`.
 
 ---
@@ -174,6 +210,7 @@ The same checks run automatically in GitHub Actions on every push to `main` and 
 - **OpenAPI 3.0 Specification**: Located at `docs/openapi.yaml`.
 - **Architecture & Design Decisions**: Located at `docs/architecture.md`.
 - **Test scripts** (`tests/`): `document-upload-tests.http` / `.ps1` (upload, search, update), `custom-usecase-tests.http` (status and history), `sprint3-queue-check.ps1` (upload reaches the worker), `sprint4-search-check.ps1` (upload, OCR, search), `sprint5-summary-check.ps1` and `genai-summary-tests.http` (upload, summary, history, needs a real Gemini key).
+- **Integration test** (`tests/integration/`): Gradle project with `DocumentLifecycleIT` (end-to-end test of the document story) and `wiremock/mappings/` (Gemini stub). `docker-compose.integration.yml` in the repository root adds the stub to the stack.
 
 ---
 

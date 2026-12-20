@@ -1,0 +1,32 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPathPattern": "/v1(beta)?/models/[^/]+:generateContent",
+    "headers": {
+      "x-goog-api-key": { "matches": ".+" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              { "text": "Stub summary: a short greeting document with the text Hello World." }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 20,
+        "candidatesTokenCount": 15,
+        "totalTokenCount": 35
+      }
+    }
+  }
+}

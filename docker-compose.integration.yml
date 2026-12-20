@@ -1,0 +1,17 @@
+# Test setup: Gemini is replaced by a WireMock stub, no real API key is needed.
+# Use it together with docker-compose.yml: docker compose -f docker-compose.yml -f docker-compose.integration.yml up -d --build
+services:
+  wiremock:
+    image: wiremock/wiremock:3.13.3
+    container_name: paperless-wiremock
+    networks:
+      - genai
+    volumes:
+      - ./tests/integration/wiremock:/home/wiremock:ro
+
+  paperless-genai-worker:
+    environment:
+      GOOGLE_GEMINI_BASE_URL: http://wiremock:8080
+    depends_on:
+      wiremock:
+        condition: service_started
