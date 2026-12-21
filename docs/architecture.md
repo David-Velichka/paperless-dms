@@ -1,6 +1,6 @@
 # Architecture & Design Decisions
 
-State: Sprint 5 (version 0.5.0).
+State: final version 1.0.0.
 
 ## 1. Components
 
@@ -23,13 +23,19 @@ flowchart LR
     GenAI -->|"SummaryResultMessage"| MQ
     MQ -->|"paperless.genai.result.queue"| REST
     GenAI -->|"HTTPS + API key"| Gemini(["Google Gemini API"])
+
+    Batch["paperless-batch-service<br/>Spring Boot + Spring Batch<br/>network batch (internal)"] -->|"JPA / JDBC<br/>document_accesses, batch_*"| DB
+    BatchVol[("volume batch_data<br/>/data/input, /data/archive")] --- Batch
+    GenAI -.->|"test setup: GOOGLE_GEMINI_BASE_URL"| WireMock["WireMock<br/>test setup only"]
 ```
 
-All services run with `docker compose up`. The REST server waits for healthy PostgreSQL, RabbitMQ, RustFS and Elasticsearch containers, the OCR worker for RabbitMQ, RustFS and Elasticsearch, the GenAI worker for RabbitMQ (`depends_on` + `healthcheck`). Kibana is only used to look at the document index, no application depends on it.
+All services run with `docker compose up`. The REST server waits for healthy PostgreSQL, RabbitMQ, RustFS and Elasticsearch containers, the OCR worker for RabbitMQ, RustFS and Elasticsearch, the GenAI worker for RabbitMQ, the batch service for PostgreSQL (`depends_on` + `healthcheck`). Kibana is only used to look at the document index, no application depends on it.
 
-PostgreSQL belongs to the REST server alone. The OCR worker has no database access, it only reads the PDF from RustFS, writes to Elasticsearch and sends its result back as a message. The GenAI worker needs even less: the OCR text travels inside the OCR result event, so it needs no database, no RustFS and no Elasticsearch.
+PostgreSQL is used by the REST server and by the batch service. Both use the same database, but each application writes only its own tables: the REST server `documents` and `document_status_histories`, the batch service `document_accesses` and the Spring Batch tables `batch_*`. The OCR worker has no database access, it only reads the PDF from RustFS, writes to Elasticsearch and sends its result back as a message. The GenAI worker needs even less: the OCR text travels inside the OCR result event, so it needs no database, no RustFS and no Elasticsearch.
 
 Network isolation: the OCR worker is only on the internal network `ocr-internal` (no internet). The GenAI worker is only on the network `genai` that it shares with RabbitMQ. It needs internet access for Gemini and nothing else, so it cannot reach PostgreSQL, RustFS or Elasticsearch. It runs with `cap_drop: ALL` and `no-new-privileges`. The Gemini API key comes from `.env` (`GEMINI_API_KEY`) as an environment variable of this one container, no browser client and no other container sees it.
+
+The batch service is only on the internal network `batch` that it shares with PostgreSQL (`internal: true`, so no internet access), and PostgreSQL is also on the default network for the other services. It has no port and runs with `cap_drop: ALL` and `no-new-privileges`. Its files live in the named volume `batch_data` (`/data/input` and `/data/archive`). WireMock only exists in the test setup (`docker-compose.integration.yml`): it replaces Gemini for the end-to-end test and is not part of the normal stack.
 
 ## 2. Document Pipeline
 
@@ -131,7 +137,7 @@ The GenAI worker (`com.paperless.genai`) follows the same split with three inter
 | Three exceptions for Gemini failures, one catch | `GeminiSummaryGenerator` turns every failure into `GenAiRequestException` (4xx except 429: invalid key, bad request, blocked content, empty answer), `GenAiRateLimitException` (429, extends `GenAiUnavailableException`) or `GenAiUnavailableException` (5xx, timeout, I/O). Messages carry only the HTTP status, no vendor details. `SummaryJobServiceImpl` catches `RuntimeException` around the generator call only and publishes `FAILED`, so every failure of the external call ends as a defined result event. |
 | One retry layer for Gemini failures | Timeout, retry with backoff and circuit breaker sit on `GeminiSummaryGenerator.summarize`. The SDK retry is off, and Spring AI's own retry never applies to the Gemini model. The AMQP listener retry stays for everything outside the Gemini call (broken message, failing publish). Nested layers would multiply calls and quota. A rate limit is retried like an outage but does not open the circuit, because a burst of uploads is a quota problem, not an outage. |
 | Optimistic locking (`@Version`) | Concurrent updates return `409 Conflict` instead of silently overwriting data. |
-| No Flyway yet, schema from `ddl-auto: update`, no foreign key on the history table | Two tables that changed often during the sprints. The service deletes history and document in one transaction, an index on `document_id` keeps the history lookup fast. Migrations can be added once the schema is stable. |
+| No Flyway (dependency removed), schema from Hibernate `ddl-auto: update`, no foreign key on the history table | Two tables that changed often during the sprints. The service deletes history and document in one transaction, an index on `document_id` keeps the history lookup fast. Flyway can be added again once the schema is stable. |
 
 ## 5. Failure Cases & Stability Patterns
 
@@ -176,8 +182,73 @@ Both annotations sit on `GeminiSummaryGenerator.summarize` and need AspectJ (`sp
 - Only the first 30000 characters are summarized, the summary is cut at 2000 characters. Summaries differ between runs.
 - Prompt injection inside a document is only mitigated by the system prompt and the removed delimiter tags.
 - The summary is not part of the Elasticsearch index, the search covers the OCR text, the filename and the title.
+- The imported accesses are only stored. There is no aggregation, no API and no UI for them.
+- Access log files must be copied into the volume of the batch service (`docker compose cp`), there is no upload and no watching of an external folder.
+- A broken file is retried at every run and logs an `ERROR` each time until someone removes it.
 
-## 6. Error Handling & Logging
+## 6. Batch Import
+
+The batch service (`paperless-batch-service`, package `com.paperless.batch`) imports access logs of an external system: XML files that say which user viewed or downloaded which document and when. The format is defined in `docs/access-log.xsd`, samples are in `tests/sample-access-logs/`.
+
+```mermaid
+flowchart LR
+    Sched["AccessLogImportScheduler<br/>@Scheduled (BATCH_CRON)"] -->|"per file in /data/input<br/>SHA-256 + file name as parameters"| Op["JobOperator.start"]
+    Op --> Job["accessLogImportJob"]
+    subgraph Import["importAccessLogStep (chunk, default 100)"]
+        R["StaxEventItemReader<br/>JAXB, one access element"] --> P["AccessLogEntryProcessor<br/>validate + map<br/>invalid = skipped"] --> W["RepositoryItemWriter<br/>document_accesses"]
+    end
+    Job --> Import --> Arch["archiveAccessLogStep<br/>move to /data/archive"]
+    Op -.->|"identical content already COMPLETED"| Arch2["archive without import"]
+    W --> DB[("PostgreSQL")]
+    Job -.->|"job metadata"| DB
+```
+
+The scheduler runs with the cron expression `paperless.batch.cron` in the zone `paperless.batch.zone` (default `0 0 1 * * *`, `Europe/Vienna`, set from `BATCH_CRON`). It lists the files matching the file pattern (`access-log-*.xml`) in the input folder, sorts them by name and starts the job once per file. The step reads one `access` element at a time with `StaxEventItemReader` and the JAXB marshaller (Spring OXM), so the file is never loaded as a whole. The processor validates every entry (Bean Validation on `AccessLogEntry`) and maps it with MapStruct. The writer saves the chunk (default 100 entries) in one transaction. After the import step the archive step moves the file to `/data/archive` as `<yyyyMMdd-HHmmss>-<file name>`.
+
+### Tables
+
+`document_accesses` (entity `DocumentAccessEntity`, created by Hibernate `ddl-auto: update`):
+
+| Column | Type | Content |
+| :--- | :--- | :--- |
+| `id` | bigint, identity | primary key |
+| `document_id` | bigint, not null, index | id of the accessed document, no foreign key |
+| `user_name` | varchar(100), not null | user from the file |
+| `action` | varchar(20), not null | `VIEW` or `DOWNLOAD` |
+| `accessed_at` | timestamp (Instant), not null | time of the access |
+| `source_file` | varchar(255), not null | name of the imported file |
+| `imported_at` | timestamp (Instant), not null | time of the import |
+
+The Spring Batch metadata (`batch_job_instance`, `batch_job_execution`, `batch_job_execution_params`, `batch_job_execution_context`, `batch_step_execution`, `batch_step_execution_context`) is created by Spring Batch (`spring.batch.jdbc.initialize-schema: always`) and holds the state of every run.
+
+### Job identity
+
+The job parameter `fileHash` (SHA-256 of the file content) identifies a job instance, the file name is a non-identifying parameter. Spring Batch never starts a completed instance a second time, so the same content is never imported twice, also not under another file name (`JobInstanceAlreadyCompleteException`). An interrupted run is restarted: the scheduler gets `JobExecutionAlreadyRunningException` for the execution that was left over from a stopped container, marks it with `JobOperator.recover` and starts the job again, which continues after the last committed chunk.
+
+### Failure cases
+
+| Situation | Behavior | Result |
+| :--- | :--- | :--- |
+| Broken XML file | the import step fails | job `FAILED`, `ERROR` `Access log import failed`, the file stays in the input folder and fails again with an `ERROR` at every run until it is removed or fixed. Chunks written before the error stay (restart continues after them) |
+| Invalid entry (missing field, unknown action, id beyond the number range, impossible date) | processor returns `null` | entry skipped (counted in `filter_count`), `WARN` `Skipped invalid access log entry` with the field names only, never user names or other values |
+| Same content again (also renamed) | `JobInstanceAlreadyCompleteException` | `WARN` `Access log file already imported`, file archived, no new rows |
+| Run interrupted (container stopped) | the next run recovers the stale execution | `WARN` `Interrupted import recovered`, the import continues, the file is archived |
+| Database down | starting the job fails | `ERROR`, the file stays in the input folder and is tried again at the next run |
+| Archiving fails (for example folder not writable) | `AccessLogArchiveException` | `ERROR`, the other files continue. The rows are already imported, the next run repeats only the archive step |
+
+### Design decisions
+
+| Decision | Why |
+| :--- | :--- |
+| Spring Batch with the JDBC job repository | Chunk processing, skip counting and restart are provided by the framework. The run history lives in PostgreSQL and survives a container restart. |
+| XML with JAXB and an XSD as the documented contract | The XSD is the agreement with the external system. The reader streams the file element by element. |
+| Same database, own table, no foreign key to `documents` | One database is enough for this load. An external system may log accesses to documents that were deleted later, so the id must not be checked against `documents`. Each application writes only its own tables. |
+| Content hash as job identity, archive tasklet instead of an error folder | Duplicates are detected by content, not by name. A failed file just stays in the input folder, so there is exactly one place to look and the next run retries it. |
+| Schedule and time zone configurable (`BATCH_CRON`, default daily 01:00 `Europe/Vienna`) | A demo can shorten the schedule without a rebuild. |
+| Internal network and named volume, files copied in with `docker compose cp` | The service needs nothing but PostgreSQL, so it has no internet access and no port. The volume keeps input and archive over container restarts. |
+| No own interfaces in the batch service | The service has no replaceable integration. Only framework contracts are implemented (`ItemProcessor` of Spring Batch), the repository and the MapStruct mapper are generated by the frameworks. |
+
+## 7. Error Handling & Logging
 
 | Layer | Exceptions | HTTP result |
 | :--- | :--- | :--- |
@@ -195,7 +266,9 @@ The worker has its own exceptions (`StorageException`, `DocumentNotFoundInStorag
 
 Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for events (upload, OCR started, indexed, result stored, summary received), `WARN` for rejected or ignored input and failed Gemini attempts (`Gemini call failed httpStatus=... retryable=...`), `ERROR` with the exception as last argument. File content, OCR text, summary text, prompts and the API key are never logged, only their length (and the Gemini token count). A document can be followed through all three apps by its `documentId` (and `storageKey`).
 
-## 7. Testing Strategy
+## 8. Testing Strategy
+
+The tests form a pyramid, from many fast tests at the bottom to few slow ones at the top:
 
 - Unit tests with JUnit 5 + Mockito for services, validators, mappers, producers, listeners and every integration class (`S3Client`, `ElasticsearchOperations` and `RabbitTemplate` are mocked).
 - Controller slice tests with `@WebMvcTest` + `MockMvc` check status codes, JSON and ProblemDetail responses.
@@ -205,11 +278,14 @@ Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for e
 - `GeminiSummaryGeneratorResilienceTest` starts the whole worker context with a mocked `ChatModel` and short waits (test `application.yaml`): it is the only proof that the `@Retry` and `@CircuitBreaker` annotations are active (503 is called 4 times, 400 once, 429 is retried and keeps the circuit closed, the circuit opens after enough failures).
 - No test and no CI job calls Gemini, so CI needs no API key (`.env.example` holds a placeholder). The real Gemini call is only checked by hand, because it needs a key and costs free quota.
 - `TesseractOcrEngineTest` runs a real OCR on `HelloWorld.pdf`. It is skipped without `gs` and Tesseract (Windows) and runs in CI.
-- Coverage with JaCoCo in all three Gradle projects: `./gradlew check` fails below 70% line coverage.
-- Manual end-to-end checks: `tests/sprint3-queue-check.ps1` (upload reaches the worker), `tests/sprint4-search-check.ps1` (upload, OCR, status, search), `tests/sprint5-summary-check.ps1` (upload, summary, history, needs a real key), and the browser flow at `http://localhost/` (upload, live status, search, details with OCR text and summary, title edit, status change, delete). Failure cases were checked by stopping single containers: the GenAI worker (document waits in `SUMMARIZING` and catches up), the REST server (out-of-order results), a wrong API key (`Summary failed`) and a forced 1 ms timeout in a one-off container (4 attempts, then the open circuit).
-- GitHub Actions (`.github/workflows/ci.yml`) runs all tests, the web UI build and `docker compose build` on every push to `main` and the sprint branches and on every pull request to `main`.
+- Spring context tests (tag `integration`) run with the Gradle task `integrationTest`, the fast unit tests with `test`. `check` runs both.
+- Batch service: unit tests for the processor, mapper, archiver, properties and scheduler (mocked `JobOperator`). `AccessLogImportJobIT` runs the whole job against a real PostgreSQL 16 started with Testcontainers (import and archive, same content twice, skipped entries, broken file), so it needs Docker. The recovery of an interrupted run is covered by the scheduler unit test with a mocked `JobOperator`.
+- Black-box end-to-end test (`tests/integration`, `DocumentLifecycleIT`): a separate Gradle project talks to the running stack through nginx with `RestClient`, waits for the asynchronous steps with Awaitility and uploads, searches, changes and deletes one document with unique test data. Gemini is replaced by a WireMock stub (`docker-compose.integration.yml`), so no key is needed. The task is never up to date and always runs again.
+- Coverage with JaCoCo in all four Gradle projects: `./gradlew check` fails below 70% line coverage (unit and integration tests together).
+- Manual end-to-end checks: `tests/sprint3-queue-check.ps1` (upload reaches the worker), `tests/sprint4-search-check.ps1` (upload, OCR, status, search), `tests/sprint5-summary-check.ps1` (upload, summary, history, needs a real key), the batch check of the README (both sample files, database queries, archive), and the browser flow at `http://localhost/` (upload, live status, search, details with OCR text and summary, title edit, status change, delete). Failure cases were checked by stopping single containers: the GenAI worker (document waits in `SUMMARIZING` and catches up), the REST server (out-of-order results), a wrong API key (`Summary failed`), a forced 1 ms timeout in a one-off container (4 attempts, then the open circuit) and the batch service stopped during the import of a large file (the next run continued it without duplicates).
+- GitHub Actions (`.github/workflows/ci.yml`) runs one job per Gradle application (`./gradlew check`, the batch job with Docker for Testcontainers), the web UI build, `docker compose build` and the end-to-end test job (stack with the WireMock override, then `./gradlew test` in `tests/integration`) on every push to `main` and the sprint branches and on every pull request to `main`.
 
-## 8. Lessons Learned
+## 9. Lessons Learned
 
 - Splitting one big DTO into create / update / response DTOs makes validation per use case much clearer.
 - Keeping entities inside a persistence layer made the business layer easier to test, because only models need to be mocked.
@@ -225,8 +301,15 @@ Logging uses SLF4J (`@Slf4j`) in the format `event text key=value`: `INFO` for e
 - Every external call needs a defined end state. The `FAILED` result event keeps documents from waiting forever in `SUMMARIZING` when Gemini is unavailable.
 - A new enum value is not free in an existing database: Hibernate had created check constraints for the status columns, which refuse the new value until they are dropped (see README, Troubleshooting).
 - Free-tier quota is a real constraint: tests never call Gemini, and the manual checks use as few uploads as possible.
+- Spring Batch 6 moved packages (`org.springframework.batch.core.job`, `...infrastructure.item`) and replaced the old launcher by `JobOperator`, so older examples do not compile.
+- With JPA and Spring Batch in one application the transaction manager is set explicitly on the steps, otherwise it is unclear which one a step uses.
+- A step scoped reader is declared with its concrete type (`StaxEventItemReader`). With the interface type the proxy hides `ItemStream` and the stream callbacks (`open`, `close`) never run.
+- A Testcontainers test against the real PostgreSQL version finds what H2 hides.
+- An SDK can be stubbed through its base URL environment variable (`GOOGLE_GEMINI_BASE_URL`) without any code change in the worker.
+- End-to-end tests need unique test data (title with a unique part) and must not depend on existing data, and they delete what they created.
+- Gradle skips a test task whose inputs did not change. A test against a running stack therefore needs `outputs.upToDateWhen { false }`.
 
-## 9. Tracked Work & References
+## 10. Tracked Work & References
 
 - Repository: <https://github.com/David-Velichka/paperless-dms>
 - Kanban board: GitHub Project "Paperless DMS - Scrum Kanban Board" (issues per sprint, labels `user-story` / `technical-task`)

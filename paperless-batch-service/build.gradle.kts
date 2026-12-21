@@ -1,0 +1,102 @@
+plugins {
+	java
+	jacoco
+	id("org.springframework.boot") version "4.2.1"
+	id("io.spring.dependency-management") version "1.1.7"
+}
+
+group = "com.paperless"
+version = "1.0.0"
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(25)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation("org.springframework.boot:spring-boot-starter")
+	implementation("org.springframework.boot:spring-boot-starter-validation")
+	implementation("org.springframework.boot:spring-boot-starter-batch-jdbc")
+	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+	implementation("org.springframework:spring-oxm")
+	implementation("jakarta.xml.bind:jakarta.xml.bind-api")
+	runtimeOnly("org.glassfish.jaxb:jaxb-runtime")
+	runtimeOnly("org.postgresql:postgresql")
+
+	// Lombok and MapStruct processor dependencies in strict execution order
+	compileOnly("org.projectlombok:lombok")
+	annotationProcessor("org.projectlombok:lombok")
+	annotationProcessor("org.projectlombok:lombok-mapstruct-binding:0.2.0")
+	implementation("org.mapstruct:mapstruct:1.6.3")
+	annotationProcessor("org.mapstruct:mapstruct-processor:1.6.3")
+
+	testImplementation("org.springframework.boot:spring-boot-starter-test")
+	testImplementation("org.springframework.boot:spring-boot-testcontainers")
+	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+	testImplementation("org.testcontainers:testcontainers-postgresql")
+	testCompileOnly("org.projectlombok:lombok")
+	testAnnotationProcessor("org.projectlombok:lombok")
+	testAnnotationProcessor("org.projectlombok:lombok-mapstruct-binding:0.2.0")
+	testAnnotationProcessor("org.mapstruct:mapstruct-processor:1.6.3")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<JavaCompile> {
+	options.compilerArgs.addAll(
+		listOf(
+			"-Amapstruct.defaultComponentModel=spring",
+			"-Amapstruct.unmappedTargetPolicy=IGNORE"
+		)
+	)
+}
+
+tasks.withType<Test> {
+	useJUnitPlatform()
+}
+
+// Unit tests run without Docker, tests tagged "integration" need it (Testcontainers)
+tasks.test {
+	useJUnitPlatform {
+		excludeTags("integration")
+	}
+	finalizedBy(tasks.jacocoTestReport)
+}
+
+val integrationTest by tasks.registering(Test::class) {
+	description = "Runs the tests tagged integration (needs Docker)."
+	group = "verification"
+	testClassesDirs = sourceSets.test.get().output.classesDirs
+	classpath = sourceSets.test.get().runtimeClasspath
+	useJUnitPlatform {
+		includeTags("integration")
+	}
+	shouldRunAfter(tasks.test)
+	finalizedBy(tasks.jacocoTestReport)
+}
+
+// Coverage report (build/reports/jacoco) and >70% line coverage check over both test tasks
+tasks.jacocoTestReport {
+	executionData(tasks.test.get(), integrationTest.get())
+}
+
+tasks.jacocoTestCoverageVerification {
+	executionData(tasks.test.get(), integrationTest.get())
+	violationRules {
+		rule {
+			limit {
+				counter = "LINE"
+				minimum = "0.70".toBigDecimal()
+			}
+		}
+	}
+}
+
+tasks.check {
+	dependsOn(integrationTest)
+	dependsOn(tasks.jacocoTestCoverageVerification)
+}

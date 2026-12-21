@@ -1,10 +1,12 @@
 package com.paperless.rest;
 
 import com.paperless.rest.service.DocumentStorage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+@Tag("integration")
 @SpringBootTest
 class PaperlessRestApplicationTests {
 

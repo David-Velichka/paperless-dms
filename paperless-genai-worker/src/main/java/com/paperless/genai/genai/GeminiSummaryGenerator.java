@@ -31,6 +31,9 @@ public class GeminiSummaryGenerator implements SummaryGenerator {
 
     static final int MAX_SUMMARY_CHARACTERS = 2000;
 
+    // Logged when a failure has no HTTP status (for example a timeout or an open circuit)
+    private static final int NO_HTTP_STATUS = -1;
+
     private final ChatClient chatClient;
     private final GenAiProperties properties;
 
@@ -74,7 +77,7 @@ public class GeminiSummaryGenerator implements SummaryGenerator {
             summary = response.getResult().getOutput().getText();
         }
         if (summary == null || summary.isBlank()) {
-            log.warn("Gemini call failed httpStatus={} retryable={}", -1, false);
+            log.warn("Gemini call failed httpStatus={} retryable={}", NO_HTTP_STATUS, false);
             throw new GenAiRequestException("Gemini returned an empty answer");
         }
 
@@ -97,7 +100,7 @@ public class GeminiSummaryGenerator implements SummaryGenerator {
 
     // Spring AI wraps the SDK error, so the cause chain is searched for the Gemini status code
     private RuntimeException toGenAiException(RuntimeException e) {
-        int httpStatus = -1;
+        int httpStatus = NO_HTTP_STATUS;
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof ApiException apiException) {
                 httpStatus = apiException.code();

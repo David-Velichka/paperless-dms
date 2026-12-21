@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Paperless REST API
   description: RESTful API for the Paperless Document Management System
-  version: 0.5.0
+  version: 1.0.0
 
 servers:
   - url: http://localhost:8081
@@ -268,7 +268,7 @@ paths:
             format: int64
       responses:
         '200':
-          description: Chronological list of status transitions
+          description: Status transitions, newest first
           content:
             application/json:
               schema:

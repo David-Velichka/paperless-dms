@@ -47,9 +47,6 @@ spring:
     connection-timeout: 2s
     socket-timeout: 5s
 
-  flyway:
-    enabled: false
-
 paperless:
   rabbitmq:
     exchange: paperless.document.exchange
@@ -93,7 +90,7 @@ springdoc:
   open-api:
     info:
       title: Paperless REST API
-      version: 0.5.0
+      version: 1.0.0
 
 logging:
   level:

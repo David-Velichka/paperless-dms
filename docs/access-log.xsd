@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+
+  <!-- Root element: any number of access entries -->
+  <xs:element name="accessLog">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="access" type="accessType" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- One access of a user to a document -->
+  <xs:complexType name="accessType">
+    <xs:sequence>
+      <!-- Id of the accessed document, a positive number -->
+      <xs:element name="documentId">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:pattern value="[1-9][0-9]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:element>
+      <!-- Name of the user, 1 to 100 characters -->
+      <xs:element name="user">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:minLength value="1"/>
+            <xs:maxLength value="100"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:element>
+      <!-- Kind of access -->
+      <xs:element name="action">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="VIEW"/>
+            <xs:enumeration value="DOWNLOAD"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:element>
+      <!-- Time of the access, ISO-8601 with Z or an offset like +01:00 -->
+      <xs:element name="accessedAt">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:pattern value="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+</xs:schema>

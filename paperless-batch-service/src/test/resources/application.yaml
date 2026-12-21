@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: paperless-batch-service-test
+  jpa:
+    hibernate:
+      ddl-auto: update
+  batch:
+    jdbc:
+      initialize-schema: always
+    job:
+      enabled: false
+
+paperless:
+  batch:
+    # "-" disables the schedule
+    cron: "-"
+    zone: Europe/Vienna
+    input-dir: build/test-data/input
+    archive-dir: build/test-data/archive
+    file-pattern: "access-log-*.xml"
+    chunk-size: 100

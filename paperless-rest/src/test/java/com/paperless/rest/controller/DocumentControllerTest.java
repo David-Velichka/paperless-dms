@@ -1,6 +1,7 @@
 package com.paperless.rest.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Tag;
+import tools.jackson.databind.json.JsonMapper;
 import com.paperless.rest.dto.DocumentCreateDto;
 import com.paperless.rest.dto.DocumentResponseDto;
 import com.paperless.rest.dto.DocumentUpdateDto;
@@ -28,13 +29,14 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@Tag("integration")
 @WebMvcTest(DocumentController.class)
 class DocumentControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final JsonMapper objectMapper = JsonMapper.builder().build();
 
     @MockitoBean
     private DocumentService documentService;

@@ -4,6 +4,27 @@ All notable changes to the Paperless Document Management System will be document
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-21
+### Added
+- End-to-end integration test project `tests/integration` (black-box test through nginx with `RestClient` and Awaitility).
+- WireMock stub for the Gemini API via `docker-compose.integration.yml`, so the test needs no real API key.
+- New `paperless-batch-service` (Spring Batch, daily schedule, configurable folder, file pattern and chunk size). It imports XML access logs into the table `document_accesses`, archives processed files, protects against duplicates by the content hash of the file and recovers interrupted imports.
+- XML schema `docs/access-log.xsd` and sample files in `tests/sample-access-logs/`.
+- CI jobs for the batch service and the end-to-end integration test.
+- Separate `integrationTest` Gradle tasks for tests that start a Spring context or a container.
+
+### Changed
+- Dependency updates: Spring Boot 4.2.1, Gradle 9.9.4, Spring AI 2.1.1, AWS SDK BOM 2.61.4, springdoc 3.3.0, Tess4J 5.22.0, RustFS 1.0.7, Elasticsearch and Kibana 9.5.7, web UI packages.
+- Tests use Jackson 3 (`JsonMapper`).
+- Version 1.0.0 in all Gradle projects, `openapi.yaml`, Swagger UI info and the web UI.
+
+### Removed
+- Unused Flyway dependencies, H2 console and the explicit Jackson 2 dependency.
+
+### Fixed
+- README commands for Windows PowerShell (psql via standard input, PowerShell code blocks).
+- OpenAPI description of the status history order ("newest first").
+
 ## [0.5.0] - 2026-12-11
 ### Added
 - New `paperless-genai-worker` (Spring Boot, Spring AI, Google Gemini). It consumes every OCR result event from its own queue `paperless.genai.queue`, sends the recognized text to Gemini (`gemini-3.5-flash-lite`) and publishes a `SummaryResultMessage` (`COMPLETED` with the summary or `FAILED`) on `paperless.genai.result.queue`.

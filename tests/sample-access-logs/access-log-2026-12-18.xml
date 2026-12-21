@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<accessLog>
+  <access>
+    <documentId>2</documentId>
+    <user>alice</user>
+    <action>VIEW</action>
+    <accessedAt>2026-12-18T07:55:00Z</accessedAt>
+  </access>
+  <access>
+    <documentId>1</documentId>
+    <user>bob</user>
+    <action>VIEW</action>
+    <accessedAt>2026-12-18T08:10:15+01:00</accessedAt>
+  </access>
+  <access>
+    <documentId>3</documentId>
+    <user>carol</user>
+    <action>DOWNLOAD</action>
+    <accessedAt>2026-12-18T08:45:30Z</accessedAt>
+  </access>
+  <access>
+    <documentId>1</documentId>
+    <user>alice</user>
+    <action>DOWNLOAD</action>
+    <accessedAt>2026-12-18T09:20:00+01:00</accessedAt>
+  </access>
+  <!-- Invalid entry: unknown action -->
+  <access>
+    <documentId>2</documentId>
+    <user>bob</user>
+    <action>DELETE</action>
+    <accessedAt>2026-12-18T09:45:00Z</accessedAt>
+  </access>
+  <access>
+    <documentId>3</documentId>
+    <user>bob</user>
+    <action>VIEW</action>
+    <accessedAt>2026-12-18T10:00:45Z</accessedAt>
+  </access>
+  <access>
+    <documentId>2</documentId>
+    <user>carol</user>
+    <action>VIEW</action>
+    <accessedAt>2026-12-18T11:30:00+01:00</accessedAt>
+  </access>
+  <!-- Invalid entry: documentId is missing -->
+  <access>
+    <user>alice</user>
+    <action>VIEW</action>
+    <accessedAt>2026-12-18T10:30:00Z</accessedAt>
+  </access>
+  <access>
+    <documentId>1</documentId>
+    <user>carol</user>
+    <action>DOWNLOAD</action>
+    <accessedAt>2026-12-18T12:15:25Z</accessedAt>
+  </access>
+  <access>
+    <documentId>2</documentId>
+    <user>bob</user>
+    <action>DOWNLOAD</action>
+    <accessedAt>2026-12-18T13:50:10+01:00</accessedAt>
+  </access>
+</accessLog>
