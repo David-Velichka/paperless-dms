@@ -1,5 +1,6 @@
 package com.paperless.rest.controller;
 
+import org.junit.jupiter.api.Tag;
 import tools.jackson.databind.json.JsonMapper;
 import com.paperless.rest.dto.DocumentCreateDto;
 import com.paperless.rest.dto.DocumentResponseDto;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@Tag("integration")
 @WebMvcTest(DocumentController.class)
 class DocumentControllerTest {
 

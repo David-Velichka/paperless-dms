@@ -2,6 +2,7 @@ package com.paperless.rest.dal;
 
 import com.paperless.rest.dal.entity.DocumentEntity;
 import com.paperless.rest.dal.repository.DocumentRepository;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -11,6 +12,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Tag("integration")
 @DataJpaTest
 class DocumentRepositoryTest {
 

@@ -1,5 +1,6 @@
 package com.paperless.rest.controller;
 
+import org.junit.jupiter.api.Tag;
 import tools.jackson.databind.json.JsonMapper;
 import com.paperless.rest.dto.DocumentStatusChangeRequestDto;
 import com.paperless.rest.dto.DocumentStatusHistoryDto;
@@ -27,6 +28,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@Tag("integration")
 @WebMvcTest(DocumentStatusHistoryController.class)
 class DocumentStatusHistoryControllerTest {
 

@@ -268,7 +268,7 @@ paths:
             format: int64
       responses:
         '200':
-          description: Chronological list of status transitions
+          description: Status transitions, newest first
           content:
             application/json:
               schema:

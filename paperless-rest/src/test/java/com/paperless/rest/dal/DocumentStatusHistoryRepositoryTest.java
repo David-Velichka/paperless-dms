@@ -5,6 +5,7 @@ import com.paperless.rest.dal.entity.DocumentStatusHistoryEntity;
 import com.paperless.rest.dal.repository.DocumentRepository;
 import com.paperless.rest.dal.repository.DocumentStatusHistoryRepository;
 import com.paperless.rest.service.model.DocumentStatus;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -15,6 +16,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Tag("integration")
 @DataJpaTest
 class DocumentStatusHistoryRepositoryTest {
 

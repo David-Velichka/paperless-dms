@@ -4,6 +4,7 @@ import com.paperless.rest.dal.persistence.DocumentPersistenceService;
 import com.paperless.rest.dal.persistence.DocumentStatusHistoryPersistenceService;
 import com.paperless.rest.service.model.DocumentModel;
 import com.paperless.rest.service.model.DocumentStatus;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
+@Tag("integration")
 @SpringBootTest
 class DocumentStatusHistoryServiceTransactionTest {
 

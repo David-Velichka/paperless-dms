@@ -15,10 +15,11 @@ A lightweight Document Management System developed as part of the **Software Eng
 - **Search**: Elasticsearch 9.5.7 (Spring Data Elasticsearch, full-text and fuzzy search), Kibana 9.5.7
 - **Generative AI**: Spring AI 2.1 with Google Gemini (`gemini-3.5-flash-lite`) in the GenAI worker, generates a short summary of every document
 - **Stability**: Resilience4j circuit breaker with fallback on the search, Resilience4j retry with backoff and circuit breaker around the Gemini call (a failed summary ends as a `FAILED` result event), timeouts on all outbound clients
+- **Batch Import**: Spring Batch 6.1.1 (managed by Spring Boot 4.2.1) with JAXB for the XML import of access logs
 - **Object Mapping**: MapStruct 1.6.3 (compile-time mappers, pure functions)
 - **Frontend SPA**: React 19, TypeScript, Vite
 - **Web Server / Reverse Proxy**: Nginx Alpine
-- **Testing**: JUnit 5, Mockito, MockMvc, DataJpaTest (with H2 in PostgreSQL compatibility mode), JaCoCo coverage
+- **Testing**: JUnit 5, Mockito, MockMvc, DataJpaTest (with H2 in PostgreSQL compatibility mode), Testcontainers, WireMock, JaCoCo coverage
 - **CI**: GitHub Actions
 - **Orchestration**: Docker Compose with multi-container health checks
 
@@ -102,7 +103,7 @@ A changed schedule needs `docker compose up -d paperless-batch-service` to take 
 ### Sprint 3 Check: Upload leads to a worker log entry
 Upload a PDF via the Web UI or the script below, then look at the worker log:
 
-```bash
+```powershell
 .\tests\sprint3-queue-check.ps1
 docker compose logs paperless-ocr-worker
 # ... Received OCR job documentId=1 filename='sample.pdf' contentType=application/pdf uploadedAt=... storageKey=...
@@ -118,13 +119,18 @@ Needs a real Gemini key in `.env` (`GEMINI_API_KEY`, see Step 0) and `docker com
 1. Upload `tests/sample-documents/HelloWorld.pdf` in the Web UI at [http://localhost/](http://localhost/), or with `POST http://localhost/api/v1/documents/upload` through nginx (or `POST http://localhost:8081/api/v1/documents/upload` directly at the REST server), form fields `file` and optional `title`.
 2. Wait until the status badge shows `Review Pending` (the status passes `Processing` and `Summarizing`, the list refreshes by itself).
 3. Open the details: the section "Summary (AI generated)" shows the summary. It is also in `GET http://localhost/api/v1/documents/{id}` (field `summary`) and in the database:
+   bash:
    ```bash
-   docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d paperless -c "select id, current_status, length(summary) from documents order by id desc limit 3"'
+   echo "select id, current_status, length(summary) from documents order by id desc limit 3;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   ```
+   PowerShell:
+   ```powershell
+   "select id, current_status, length(summary) from documents order by id desc limit 3;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
    ```
 4. The history of the document shows RECEIVED, PROCESSING ("OCR started"), SUMMARIZING ("OCR completed") and REVIEW_PENDING ("Summary generated").
 
 The same check as a script (exit code 1 if something fails, it prints the summary length, never the text):
-```bash
+```powershell
 .\tests\sprint5-summary-check.ps1
 ```
 
@@ -194,14 +200,19 @@ The batch service (`paperless-batch-service`) imports XML access log files from 
    ```bash
    docker compose exec paperless-batch-service ls /data/archive /data/input
    ```
-6. Copy the same file again (also under another name): the log says `Access log file already imported`, the file is archived and the row counts stay the same (the content is the identity of an import, not the file name).
+6. Copy the same file again (the same `docker compose cp` as in step 1, e.g. with the target name `paperless-batch-service:/data/input/access-log-copy.xml`): the log says `Access log file already imported`, the file is archived and the row counts stay the same (the content is the identity of an import, not the file name).
 7. The second sample `access-log-2026-12-18.xml` has 8 valid and 2 invalid entries (unknown action, missing document id): the log shows `read=10 written=8 skipped=2` and two `Skipped invalid access log entry` warnings that name only the invalid fields.
-8. Restore the schedule:
+8. Restore the schedule: unset the variable first, then recreate the container. bash:
    ```bash
+   unset BATCH_CRON
    docker compose up -d paperless-batch-service
    ```
+   PowerShell:
+   ```powershell
+   Remove-Item Env:BATCH_CRON; docker compose up -d paperless-batch-service
+   ```
 
-Warning: a `BATCH_CRON` that stays set in your shell makes every later `docker compose up -d` recreate the batch service with the short schedule. Unset it (`unset BATCH_CRON`, PowerShell: `Remove-Item Env:BATCH_CRON`) after the check.
+Warning: a `BATCH_CRON` that stays set in your shell makes every later `docker compose up -d` recreate the batch service with the short schedule.
 
 A file with broken XML ends as failed (`Access log import failed`), stays in the input folder and fails again at every run until it is removed (`docker compose exec paperless-batch-service rm /data/input/<file>`).
 
@@ -225,7 +236,7 @@ All containers should report `running` (postgres, rabbitmq, rustfs and elasticse
   ALTER TABLE document_status_histories DROP CONSTRAINT IF EXISTS document_status_histories_status_check;
   ALTER TABLE document_status_histories DROP CONSTRAINT IF EXISTS document_status_histories_previous_status_check;
   ```
-  Paste it into the `psql` prompt that `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d paperless'` opens, or `docker compose down -v` (deletes all local data).
+  Paste it into the `psql` prompt that `docker compose exec postgres sh -c 'psql -U $POSTGRES_USER -d paperless'` opens, or run `docker compose down -v` (deletes all local data). Or run each statement with the pipe form from the Sprint 5 Check, for example in bash: `echo "ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_current_status_check;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'`.
 - **Documents end in `Review Pending` without a summary and the history says "Summary failed"**: the Gemini call failed. Look at `docker compose logs paperless-genai-worker`: `Gemini call failed httpStatus=400` or `403` means an invalid or placeholder `GEMINI_API_KEY`. Set a real key in `.env` and run `docker compose up -d paperless-genai-worker` (uploads made before stay without summary, there is no regenerate button, upload the document again). `httpStatus=429` is the rate limit of the free quota: the worker retries up to 4 times (10 s, 20 s, 40 s apart) and only then reports "Summary failed", so wait a minute between many uploads. `httpStatus=-1 retryable=true` is a timeout or a network problem, `httpStatus=-1 retryable=false` an empty answer from Gemini.
 - **A document stays `Summarizing`**: the GenAI worker is not running or its result could not be stored. Start it with `docker compose up -d paperless-genai-worker`, the waiting event is processed. A failed summary job lands in `paperless.genai.dlq`, a summary result the REST server could not store in `paperless.genai.result.dlq` (RabbitMQ Management UI). The document can also be moved on to `Review Pending` or `Rejected` in the web UI.
 - **The integration test fails with "no summary"**: the stack runs without the stub and the Gemini call failed (placeholder key). Start it with both compose files as in the Sprint 6 Check, or set a real `GEMINI_API_KEY`. If the stack was started with both files, look at `docker compose logs paperless-genai-worker paperless-wiremock`.
@@ -247,19 +258,21 @@ docker compose down -v
 
 ## 3. Running Automated Tests
 
-Tests run without requiring external Docker containers by using the isolated in-memory test profile (`src/test/resources/application.yaml`).
+Tests run without external Docker containers by using the isolated in-memory test profile (`src/test/resources/application.yaml`). Only `paperless-batch-service` needs Docker, because its integration test starts a PostgreSQL container with Testcontainers.
 
-Execute all unit and slice tests:
+In every Gradle app, `./gradlew test` runs the unit tests, `./gradlew integrationTest` runs the tests that start a Spring context (tag `integration`) and `./gradlew check` runs both plus the 70% coverage gate.
+
+Execute all tests (Windows: `.\gradlew.bat`):
 ```bash
 cd paperless-rest
-./gradlew test          # tests + JaCoCo report (build/reports/jacoco/test/html/index.html)
-./gradlew check         # additionally fails if line coverage is below 70%
+./gradlew test          # unit tests + JaCoCo report (build/reports/jacoco/test/html/index.html)
+./gradlew check         # unit and integration tests, fails if line coverage is below 70%
 
 cd ../paperless-ocr-worker
-./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
+./gradlew check         # unit and integration tests + JaCoCo, also fails below 70% line coverage
 
 cd ../paperless-genai-worker
-./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
+./gradlew check         # unit and integration tests + JaCoCo, also fails below 70% line coverage
 
 cd ../paperless-batch-service
 ./gradlew check         # unit tests + integration test (needs Docker) + JaCoCo, also fails below 70% line coverage
@@ -277,6 +290,7 @@ The same checks run automatically in GitHub Actions on every push to `main` and 
 
 - **OpenAPI 3.0 Specification**: Located at `docs/openapi.yaml`.
 - **Architecture & Design Decisions**: Located at `docs/architecture.md`.
+- **Access log XML format**: Defined in `docs/access-log.xsd`, two sample files are in `tests/sample-access-logs/`.
 - **Test scripts** (`tests/`): `document-upload-tests.http` / `.ps1` (upload, search, update), `custom-usecase-tests.http` (status and history), `sprint3-queue-check.ps1` (upload reaches the worker), `sprint4-search-check.ps1` (upload, OCR, search), `sprint5-summary-check.ps1` and `genai-summary-tests.http` (upload, summary, history, needs a real Gemini key).
 - **Integration test** (`tests/integration/`): Gradle project with `DocumentLifecycleIT` (end-to-end test of the document story) and `wiremock/mappings/` (Gemini stub). `docker-compose.integration.yml` in the repository root adds the stub to the stack.
 

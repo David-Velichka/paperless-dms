@@ -9,6 +9,7 @@ import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.when;
  * Starts the whole application context, because only then the retry and circuit breaker annotations are active.
  * The test application.yaml has short waits.
  */
+@Tag("integration")
 @SpringBootTest
 class GeminiSummaryGeneratorResilienceTest {
 

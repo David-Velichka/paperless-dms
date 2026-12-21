@@ -46,12 +46,33 @@ tasks.withType<Test> {
 	useJUnitPlatform()
 }
 
-// Coverage report (build/reports/jacoco) and >70% line coverage check
+// Unit tests run without Spring context, tests tagged "integration" start one
 tasks.test {
+	useJUnitPlatform {
+		excludeTags("integration")
+	}
 	finalizedBy(tasks.jacocoTestReport)
 }
 
+val integrationTest by tasks.registering(Test::class) {
+	description = "Runs the tests tagged integration (Spring context)."
+	group = "verification"
+	testClassesDirs = sourceSets.test.get().output.classesDirs
+	classpath = sourceSets.test.get().runtimeClasspath
+	useJUnitPlatform {
+		includeTags("integration")
+	}
+	shouldRunAfter(tasks.test)
+	finalizedBy(tasks.jacocoTestReport)
+}
+
+// Coverage report (build/reports/jacoco) and >70% line coverage check over both test tasks
+tasks.jacocoTestReport {
+	executionData(tasks.test.get(), integrationTest.get())
+}
+
 tasks.jacocoTestCoverageVerification {
+	executionData(tasks.test.get(), integrationTest.get())
 	violationRules {
 		rule {
 			limit {
@@ -63,5 +84,6 @@ tasks.jacocoTestCoverageVerification {
 }
 
 tasks.check {
+	dependsOn(integrationTest)
 	dependsOn(tasks.jacocoTestCoverageVerification)
 }
