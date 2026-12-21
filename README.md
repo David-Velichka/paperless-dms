@@ -15,11 +15,11 @@ A lightweight Document Management System developed as part of the **Software Eng
 - **Search**: Elasticsearch 9.5.7 (Spring Data Elasticsearch, full-text and fuzzy search), Kibana 9.5.7
 - **Generative AI**: Spring AI 2.1 with Google Gemini (`gemini-3.5-flash-lite`) in the GenAI worker, generates a short summary of every document
 - **Stability**: Resilience4j circuit breaker with fallback on the search, Resilience4j retry with backoff and circuit breaker around the Gemini call (a failed summary ends as a `FAILED` result event), timeouts on all outbound clients
-- **Batch Import**: Spring Batch 6.1.1 (managed by Spring Boot 4.2.1) with JAXB for the XML import of access logs
+- **Batch Import**: Spring Batch 6.1.1 (managed by Spring Boot 4.2.1) with JAXB (Spring OXM) for the XML import of access logs
 - **Object Mapping**: MapStruct 1.6.3 (compile-time mappers, pure functions)
 - **Frontend SPA**: React 19, TypeScript, Vite
 - **Web Server / Reverse Proxy**: Nginx Alpine
-- **Testing**: JUnit 5, Mockito, MockMvc, DataJpaTest (with H2 in PostgreSQL compatibility mode), Testcontainers, WireMock, JaCoCo coverage
+- **Testing**: JUnit 5, Mockito, MockMvc, DataJpaTest (with H2 in PostgreSQL compatibility mode), Testcontainers, WireMock, Awaitility, JaCoCo coverage
 - **CI**: GitHub Actions
 - **Orchestration**: Docker Compose with multi-container health checks
 
@@ -241,6 +241,11 @@ All containers should report `running` (postgres, rabbitmq, rustfs and elasticse
 - **A document stays `Summarizing`**: the GenAI worker is not running or its result could not be stored. Start it with `docker compose up -d paperless-genai-worker`, the waiting event is processed. A failed summary job lands in `paperless.genai.dlq`, a summary result the REST server could not store in `paperless.genai.result.dlq` (RabbitMQ Management UI). The document can also be moved on to `Review Pending` or `Rejected` in the web UI.
 - **The integration test fails with "no summary"**: the stack runs without the stub and the Gemini call failed (placeholder key). Start it with both compose files as in the Sprint 6 Check, or set a real `GEMINI_API_KEY`. If the stack was started with both files, look at `docker compose logs paperless-genai-worker paperless-wiremock`.
 - **`./gradlew test` in `tests/integration` says `JAVA_HOME is not set` or no `java` found**: install any JDK 17 or newer and put it on the `PATH` (or set `JAVA_HOME`). Gradle needs it to start, the build downloads JDK 25 itself.
+- **A file stays in the input folder of the batch service**: the import of this file failed. Look at `docker compose logs paperless-batch-service` (the log names the file and the cause) and remove or fix the file (`docker compose exec paperless-batch-service rm /data/input/<file>`).
+- **The batch log says `already imported`**: a file with the same content was imported before (also under another name). It is archived without new rows in `document_accesses`.
+- **The batch log says `Interrupted import recovered`**: the container was stopped during an import, the next run continued it.
+- **The batch service integration test fails** (`./gradlew check` in `paperless-batch-service`): Docker is not running. Testcontainers needs Docker to start PostgreSQL.
+- **The batch service cannot read a copied file**: make the file readable (`chmod 644 <file>`) before `docker compose cp`.
 - **The stack does not start because port 80 is busy** (the web UI container binds port 80): stop the program that uses it (often another web server or a local nginx) and run the `docker compose up` command again.
 - **Elasticsearch exits with `vm.max_map_count` too low** (Docker Desktop on Windows): `wsl -d docker-desktop sysctl -w vm.max_map_count=262144`, then `docker compose up -d` again.
 - **Web UI answers `502 Bad Gateway`** after only `paperless-rest` was recreated: nginx still points to the old container address. Run `docker compose restart paperless-webui`.
@@ -290,6 +295,7 @@ The same checks run automatically in GitHub Actions on every push to `main` and 
 
 - **OpenAPI 3.0 Specification**: Located at `docs/openapi.yaml`.
 - **Architecture & Design Decisions**: Located at `docs/architecture.md`.
+- **Batch service**: Located at `paperless-batch-service/` (Spring Batch import of access logs).
 - **Access log XML format**: Defined in `docs/access-log.xsd`, two sample files are in `tests/sample-access-logs/`.
 - **Test scripts** (`tests/`): `document-upload-tests.http` / `.ps1` (upload, search, update), `custom-usecase-tests.http` (status and history), `sprint3-queue-check.ps1` (upload reaches the worker), `sprint4-search-check.ps1` (upload, OCR, search), `sprint5-summary-check.ps1` and `genai-summary-tests.http` (upload, summary, history, needs a real Gemini key).
 - **Integration test** (`tests/integration/`): Gradle project with `DocumentLifecycleIT` (end-to-end test of the document story) and `wiremock/mappings/` (Gemini stub). `docker-compose.integration.yml` in the repository root adds the stub to the stack.
