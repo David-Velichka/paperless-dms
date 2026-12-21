@@ -65,7 +65,7 @@ This starts:
 6. `paperless-rest`: Backend REST API on port `8081` (waits until PostgreSQL, RabbitMQ, RustFS and Elasticsearch are healthy).
 7. `paperless-ocr-worker`: OCR worker consuming `paperless.ocr.queue`: loads the PDF from RustFS, runs Ghostscript and Tesseract, indexes the text in Elasticsearch and reports the result back on `paperless.ocr.result.queue` (waits until RabbitMQ, RustFS and Elasticsearch are healthy).
 8. `paperless-genai-worker`: GenAI worker with its own queue `paperless.genai.queue` that receives every OCR result event, asks Google Gemini for a short summary of the text and reports it back on `paperless.genai.result.queue` (waits until RabbitMQ is healthy, needs `GEMINI_API_KEY`).
-9. `paperless-batch-service`: Batch service that lists the access log files (`access-log-*.xml`) in its input folder `/data/input` on schedule (default daily at 01:00 Vienna time). It has no port and only talks to PostgreSQL (waits until PostgreSQL is healthy).
+9. `paperless-batch-service`: Batch service that imports the access log files (`access-log-*.xml`) from its input folder `/data/input` into PostgreSQL (table `document_accesses`) on schedule (default daily at 01:00 Vienna time) and moves them to `/data/archive`. It has no port and only talks to PostgreSQL (waits until PostgreSQL is healthy).
 10. `paperless-webui`: Web Server & React SPA on port `80` (reverse proxies `/api/` to `paperless-rest:8081`).
 
 ### Step 2: Access the Application
@@ -159,6 +159,57 @@ Which command when:
 | Back to normal | `docker compose up -d --remove-orphans` |
 | Stop after the test setup | `docker compose down --remove-orphans` |
 
+### Sprint 6 Check: Batch import of access logs
+The batch service (`paperless-batch-service`) imports XML access log files from its input folder into the table `document_accesses` and then moves them to the archive folder. The XML format is defined in `docs/access-log.xsd`, two samples are in `tests/sample-access-logs/`. The document ids in the samples are not checked against existing documents.
+
+1. Start the stack (`docker compose up -d`) and copy the first sample into the input folder:
+   ```bash
+   docker compose cp tests/sample-access-logs/access-log-2026-12-17.xml paperless-batch-service:/data/input/
+   ```
+2. Shorten the schedule so the import runs every 10 seconds (the real schedule is daily at 01:00):
+   ```bash
+   BATCH_CRON='*/10 * * * * *' docker compose up -d paperless-batch-service
+   ```
+   PowerShell: `$env:BATCH_CRON='*/10 * * * * *'; docker compose up -d paperless-batch-service`
+3. Wait for the log line (`docker compose logs paperless-batch-service`):
+   ```
+   Access log file imported fileName=access-log-2026-12-17.xml read=10 written=10 skipped=0
+   ```
+4. Query the database. bash:
+   ```bash
+   echo "select source_file, count(*) from document_accesses group by source_file;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   echo "select document_id, action, count(*) from document_accesses group by document_id, action order by document_id;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   echo "select job_execution_id, status, exit_code, start_time, end_time from batch_job_execution order by job_execution_id desc limit 5;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   echo "select step_name, status, read_count, write_count, filter_count from batch_step_execution order by step_execution_id desc limit 5;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   ```
+   PowerShell (same queries, each one as `"<sql>" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'`):
+   ```powershell
+   "select source_file, count(*) from document_accesses group by source_file;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   "select document_id, action, count(*) from document_accesses group by document_id, action order by document_id;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   "select job_execution_id, status, exit_code, start_time, end_time from batch_job_execution order by job_execution_id desc limit 5;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   "select step_name, status, read_count, write_count, filter_count from batch_step_execution order by step_execution_id desc limit 5;" | docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d paperless'
+   ```
+   Expected: 10 rows for `access-log-2026-12-17.xml`, a `COMPLETED` job execution and an `importAccessLogStep` with `read_count` 10, `write_count` 10, `filter_count` 0.
+5. The file is archived with a time prefix and the input folder is empty:
+   ```bash
+   docker compose exec paperless-batch-service ls /data/archive /data/input
+   ```
+6. Copy the same file again (also under another name): the log says `Access log file already imported`, the file is archived and the row counts stay the same (the content is the identity of an import, not the file name).
+7. The second sample `access-log-2026-12-18.xml` has 8 valid and 2 invalid entries (unknown action, missing document id): the log shows `read=10 written=8 skipped=2` and two `Skipped invalid access log entry` warnings that name only the invalid fields.
+8. Restore the schedule:
+   ```bash
+   docker compose up -d paperless-batch-service
+   ```
+
+Warning: a `BATCH_CRON` that stays set in your shell makes every later `docker compose up -d` recreate the batch service with the short schedule. Unset it (`unset BATCH_CRON`, PowerShell: `Remove-Item Env:BATCH_CRON`) after the check.
+
+A file with broken XML ends as failed (`Access log import failed`), stays in the input folder and fails again at every run until it is removed (`docker compose exec paperless-batch-service rm /data/input/<file>`).
+
+Batch service tests (in `paperless-batch-service`):
+- `./gradlew check` runs the unit tests, the integration test and the 70% coverage gate. It needs Docker, because the integration test (`AccessLogImportJobIT`) starts a PostgreSQL container with Testcontainers.
+- `./gradlew test` runs only the unit tests (no Docker needed).
+- `./gradlew integrationTest` runs only the job test.
+
 ### Step 3: Verify Service Status
 ```bash
 docker compose ps
@@ -211,7 +262,7 @@ cd ../paperless-genai-worker
 ./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
 
 cd ../paperless-batch-service
-./gradlew check         # tests + JaCoCo, also fails below 70% line coverage
+./gradlew check         # unit tests + integration test (needs Docker) + JaCoCo, also fails below 70% line coverage
 ```
 
 `TesseractOcrEngineTest` runs a real OCR on `HelloWorld.pdf`. It is skipped when `gs` or Tesseract is not installed (for example on Windows) and runs in CI, where both are installed.

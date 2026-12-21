@@ -1,6 +1,14 @@
 spring:
   application:
     name: paperless-batch-service-test
+  jpa:
+    hibernate:
+      ddl-auto: update
+  batch:
+    jdbc:
+      initialize-schema: always
+    job:
+      enabled: false
 
 paperless:
   batch:

@@ -2,6 +2,23 @@ spring:
   application:
     name: paperless-batch-service
 
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/paperless}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+  batch:
+    jdbc:
+      initialize-schema: always
+    job:
+      # Jobs are started by the scheduler, not at startup
+      enabled: false
+
 paperless:
   batch:
     # Spring cron with seconds: daily at 01:00 in the zone below
