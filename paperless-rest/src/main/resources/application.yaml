@@ -47,9 +47,6 @@ spring:
     connection-timeout: 2s
     socket-timeout: 5s
 
-  flyway:
-    enabled: false
-
 paperless:
   rabbitmq:
     exchange: paperless.document.exchange

@@ -1,6 +1,6 @@
 package com.paperless.rest.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.paperless.rest.dto.DocumentStatusChangeRequestDto;
 import com.paperless.rest.dto.DocumentStatusHistoryDto;
 import com.paperless.rest.exception.BusinessLayerException;
@@ -33,7 +33,7 @@ class DocumentStatusHistoryControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final JsonMapper objectMapper = JsonMapper.builder().build();
 
     @MockitoBean
     private DocumentStatusHistoryService documentStatusHistoryService;

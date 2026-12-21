@@ -1,6 +1,6 @@
 package com.paperless.rest.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.paperless.rest.dto.DocumentCreateDto;
 import com.paperless.rest.dto.DocumentResponseDto;
 import com.paperless.rest.dto.DocumentUpdateDto;
@@ -34,7 +34,7 @@ class DocumentControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final JsonMapper objectMapper = JsonMapper.builder().build();
 
     @MockitoBean
     private DocumentService documentService;

@@ -28,9 +28,6 @@ spring:
       simple:
         auto-startup: false
 
-  flyway:
-    enabled: false
-
 paperless:
   rabbitmq:
     exchange: paperless.document.exchange

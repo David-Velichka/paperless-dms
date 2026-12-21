@@ -5,14 +5,14 @@ A lightweight Document Management System developed as part of the **Software Eng
 ## 1. Technology Stack
 
 - **Java JDK**: Java 25 LTS
-- **Framework**: Spring Boot 4.2.0
+- **Framework**: Spring Boot 4.2.1
 - **Security**: Spring Security 7.1 (Stateless `SecurityFilterChain`)
 - **Persistence**: Spring Data JPA / Hibernate ORM
 - **Database**: PostgreSQL 16 (Alpine)
 - **Message Broker**: RabbitMQ 4 (Spring AMQP, JSON messages, dead-letter queues for failed OCR jobs, OCR results, summary jobs and summary results)
-- **Object Storage**: RustFS 1.0.6 (S3 compatible, accessed with the AWS SDK for Java v2)
-- **OCR**: Tesseract (Tess4J 5.21.0) with Ghostscript for the PDF to image conversion
-- **Search**: Elasticsearch 9.5.6 (Spring Data Elasticsearch, full-text and fuzzy search), Kibana 9.5.6
+- **Object Storage**: RustFS 1.0.7 (S3 compatible, accessed with the AWS SDK for Java v2)
+- **OCR**: Tesseract (Tess4J 5.22.0) with Ghostscript for the PDF to image conversion
+- **Search**: Elasticsearch 9.5.7 (Spring Data Elasticsearch, full-text and fuzzy search), Kibana 9.5.7
 - **Generative AI**: Spring AI 2.1 with Google Gemini (`gemini-3.5-flash-lite`) in the GenAI worker, generates a short summary of every document
 - **Stability**: Resilience4j circuit breaker with fallback on the search, Resilience4j retry with backoff and circuit breaker around the Gemini call (a failed summary ends as a `FAILED` result event), timeouts on all outbound clients
 - **Object Mapping**: MapStruct 1.6.3 (compile-time mappers, pure functions)
